@@ -1,0 +1,22 @@
+# fico-food
+
+장부 이미지(PNG/JPG)를 올리면 Claude API로 표를 읽어 검산하고 엑셀로 내려받는 웹앱. 사용자는 비개발자 어르신 한 명이며, 서버 비용은 운영자의 API 키에서 나간다.
+
+## 구조
+- `app/main.py`: FastAPI. `/api/transcribe`(접속 코드, 분당 한도, 하루 한도, 무차별 대입 차단), `/healthz`, `static/` 서비스.
+- `app/extract.py`: 이미지 준비(Pillow), Claude 호출(tool_use 로 JSON 강제), 결과 정리. **Anthropic 호출은 이 파일에만 둔다.**
+- `static/`: 의존성 없는 순수 JS. `index.html`(화면), `verify.js`(자동 검산), `xlsx.js`(엑셀 직접 생성, zip store 방식), `demo_*.json`(가상 샘플).
+- 행 스키마(전 구간 공통): `date, gubun, account, desc, qty, price, amount, tax, txn, paid, balance` (없으면 null).
+
+## 명령
+- 테스트: `pip install -r requirements-dev.txt && pytest` (node 가 있으면 검산·엑셀 테스트도 돈다)
+- 브라우저 스모크: `CHROME_PATH=... python scripts/e2e_smoke.py` (Anthropic 호출은 가짜로 대체)
+- 실행: `uvicorn app.main:app --reload`
+- 샘플 데이터 재생성: `python scripts/make_demo.py`
+
+## 지켜야 할 것
+- **이 레포는 public 일 수 있다.** 실제 장부 이미지, 엑셀, 거래 데이터, API 키, 접속 코드를 커밋하지 않는다. 테스트와 데모는 가상 데이터만 쓴다.
+- 비용이 나가는 경로(`/api/transcribe`)의 인증·한도 검사는 모델 호출보다 먼저 한다. 설정(접속 코드, API 키)이 없으면 거부하는 쪽(fail closed)으로 둔다.
+- 화면 문구는 한국어, 쉬운 말. 오류는 "무엇이 잘못됐고 어떻게 하면 되는지"를 쓴다. 글자는 크게, 버튼은 큼직하게.
+- 모델이 읽은 품목명(적요)은 틀릴 수 있다. 숫자는 검산으로 잡고, 이름은 사람이 화면에서 고친다는 전제로 설계한다. 모델 출력을 조용히 "고쳐서" 보여주지 않는다.
+- 변경 후에는 `pytest`를 돌리고, 화면을 바꿨으면 `scripts/e2e_smoke.py`도 돌린다.

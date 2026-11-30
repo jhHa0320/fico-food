@@ -1,0 +1,19 @@
+# Render Blueprint: New + > Blueprint 에서 이 레포를 고르면 아래 설정으로 서비스가 만들어진다.
+services:
+  - type: web
+    name: fico-food
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false          # 배포 화면에서 직접 입력 (레포에 쓰지 않는다)
+      - key: APP_PASSWORD
+        sync: false          # 아버님께 알려줄 접속 코드. 길고 추측하기 어렵게.
+      - key: MODEL
+        value: claude-sonnet-5-5
+      - key: DAILY_LIMIT
+        value: "150"         # 하루에 변환할 수 있는 최대 쪽 수 (비용 상한)
+      - key: RATE_PER_MIN
+        value: "6"

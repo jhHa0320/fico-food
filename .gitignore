@@ -1,0 +1,12 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# 실제 장부 이미지·엑셀은 공개 레포에 올리지 않는다
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.xlsx
+private/
