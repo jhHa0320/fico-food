@@ -36,6 +36,7 @@ try:
         # 1) 틀린 코드
         pg.fill("#code", "wrong"); pg.set_input_files("#file", str(png)); pg.click("#go")
         pg.wait_for_selector(".files .chip.err", timeout=10000)
+        assert not pg.locator("#result").is_visible()  # 변환 전에는 결과 영역이 숨겨져 있다
         print("틀린 코드 안내:", pg.inner_text(".files li").replace("\n", " "))
         # 2) 맞는 코드
         pg.fill("#code", "e2e-code"); pg.click("#go")
@@ -44,10 +45,15 @@ try:
         assert pg.locator("#tbl tbody tr").count() == len(DEMO)
         # 3) 수정 -> 검산 반응
         inp = pg.locator("#tbl tbody tr").nth(1).locator("input").nth(6)  # 금액 칸
+        assert pg.locator("#verdict.ok").is_visible()
         inp.fill("1"); inp.press("Tab")
         assert pg.locator("#tbl tbody tr.bad").count() >= 1
+        assert pg.locator("#verdict.bad").is_visible() and pg.locator("#nextbad").is_visible()
+        pg.click("#nextbad")
+        assert pg.evaluate("document.activeElement.classList.contains('cell-bad')")
         inp.fill(str(DEMO[1]["amount"])); inp.press("Tab")
         assert pg.locator("#tbl tbody tr.bad").count() == 0
+        assert pg.locator("#verdict.ok").is_visible()
         # 4) 저장
         pg.fill("#title", "e2e 장부")
         with pg.expect_download() as dl:
