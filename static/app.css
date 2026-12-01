@@ -178,3 +178,6 @@ tr.footrow td.num{text-align:right;font-variant-numeric:tabular-nums}
   .bar i.working{animation:pulse 1.4s ease-in-out infinite}
   @keyframes pulse{50%{opacity:.5}}
 }
+
+/* 저장이 잠긴 까닭 */
+.savebar .savehint{flex-basis:100%;margin:0;color:var(--warn);font-weight:600;font-size:.92rem}

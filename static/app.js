@@ -698,9 +698,11 @@ function renderSaveInfo(){
   $('#save').textContent = gs.length>1 ? '이 엑셀만' : '엑셀 저장';
   $('#save').classList.toggle('primary', gs.length<2);
   $('#saveall').hidden = gs.length<2;
-  $('#saveall').textContent = '엑셀 '+ready.length+'개 모두 저장';
-  $('#saveall').disabled = !ready.length;
+  $('#saveall').textContent = '엑셀 '+gs.filter(x=>x.files.length).length+'개 모두 저장';
 }
+// 사진을 모두 읽어야 저장할 수 있다 (덜 읽은 채로 저장하면 엑셀에 줄이 빠진다)
+function unread(files){ return files.filter(f=>f.status!=='done'); }
+function canSave(files){ return !state.busy && files.length>0 && unread(files).length===0; }
 // 표 복사(TSV) 칸: 숫자는 그대로, = + - @ 로 시작하는 글자는 엑셀이 수식으로 읽지 않게 ' 를 붙인다
 function tsvCell(v){
   if (v===null || v===undefined) return '';
@@ -728,8 +730,18 @@ function updateButtons(){
   $('#stop').disabled = !state.busy;
   $('#reset').disabled = !state.files.length;
   $('#toresult').hidden = state.busy || !state.files.some(f=>f.rows.length);
-  const hasRows = groupItems(curGroup()).length>0;
-  $('#save').disabled = !hasRows; $('#copy').disabled = !hasRows;
+  const g = curGroup(), hasRows = groupItems(g).length>0;
+  const mine = g ? g.files : [], all = state.files;
+  $('#save').disabled = !canSave(mine);
+  $('#saveall').disabled = !canSave(all);
+  $('#copy').disabled = !hasRows;
+  // 저장이 잠긴 까닭을 한 줄로
+  const left = unread(state.books.length>1 ? all : mine), err = left.filter(f=>f.status==='error').length;
+  const hint = $('#savehint');
+  hint.textContent = state.busy ? '사진을 모두 읽으면 저장할 수 있습니다.'
+    : left.length ? ('아직 읽지 못한 사진이 '+left.length+'장 있습니다'+(err?' (오류 '+err+'장)':'')+'. 모든 사진을 읽어야 저장할 수 있습니다. 「← 사진 다시 고르기」에서 「변환 시작」을 눌러 주세요.')
+    : '';
+  hint.hidden = !hint.textContent;
 }
 function renderAll(){
   if (state.cur>=state.books.length) state.cur=Math.max(0,state.books.length-1);
@@ -754,8 +766,8 @@ document.addEventListener('keydown',e=>{ if (e.key==='Escape') closeModal(); });
 $('#go').onclick=convertAll;
 $('#stop').onclick=()=>{ if (state.ctl) state.ctl.abort(); };
 $('#reset').onclick=resetAll;
-$('#save').onclick=()=>{ const g=curGroup(); if (g) saveGroups([g]); };
-$('#saveall').onclick=()=>saveGroups(groups().filter(g=>g.rows>0));
+$('#save').onclick=()=>{ const g=curGroup(); if (g && canSave(g.files)) saveGroups([g]); };
+$('#saveall').onclick=()=>{ if (canSave(state.files)) saveGroups(groups().filter(g=>g.files.length)); };
 $('#copy').onclick=copyTable;
 $('#nextbad').onclick=gotoNextBad;
 $('#onlybad').onchange=refreshChecks;

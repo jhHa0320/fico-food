@@ -21,7 +21,7 @@ ROWS = json.loads(json.dumps(DEMO))
 ROWS[0]["qty"], ROWS[0]["price"] = 2.016, 62500       # 2.016 × 62,500 = 126,000 (검산 통과)
 ROWS[2]["desc"] = '=HYPERLINK("http://x","샘플")'
 
-FAKE = {"delay": 0.0}
+FAKE = {"delay": 0.0, "calls": 0, "fail_call": 0}  # fail_call: 이 번째 호출은 오류
 # 사진에서 읽은 장부 모양 (가상): 제목, 머리 줄, 인쇄된 열 이름, 아래쪽 합계 줄
 LABELS = ["일자", "구분", "계정", "적요", "수량", "단가", "공급가액", "부가세", "합계금액", "결제금액", "잔액"]
 KEYS = ["date", "gubun", "account", "desc", "qty", "price", "amount", "tax", "txn", "paid", "balance"]
@@ -38,8 +38,11 @@ META = {
 
 
 def fake_model(media, b64):
+    FAKE["calls"] += 1
     if FAKE["delay"]:
         time.sleep(FAKE["delay"])
+    if FAKE["fail_call"] and FAKE["calls"] == FAKE["fail_call"]:
+        raise extract.ExtractError(502, "Claude 서버가 잠시 바쁩니다. (오류 번호 FAIL01)", ref="FAIL01")
     return {"rows": ROWS, "meta": META, "usage": {"input_tokens": 1, "output_tokens": 1}, "model": "fake"}
 
 
@@ -225,6 +228,19 @@ try:
         assert pg.locator(".files .chip.done").count() == 0 and pg.locator("#go").is_enabled()
         print("중지 확인:", pg.inner_text("#status"))
         FAKE["delay"] = 0.0
+        # 9-2) 사진을 모두 읽어야 엑셀 저장이 켜진다
+        pg.click("#reset")                                           # 결과 화면의 「처음부터 다시」
+        FAKE["calls"], FAKE["fail_call"] = 0, 2   # 두 장 중 둘째 장만 오류
+        add_photos(pg, PNGS[:2]); start(pg)
+        pg.wait_for_selector("#status:has-text('끝났')", timeout=10000)
+        assert pg.locator("#tbl tbody tr.data").count() > 0          # 첫 장 결과는 보인다
+        assert pg.locator("#save").is_disabled() and pg.locator("#savehint").is_visible()
+        assert "1장" in pg.inner_text("#savehint")
+        print("저장 잠김 확인:", pg.inner_text("#savehint"))
+        FAKE["fail_call"] = 0
+        pg.click("#back"); start(pg)                                 # 오류 난 사진만 다시 읽기
+        pg.wait_for_selector("#status:has-text('끝났')", timeout=10000)
+        assert pg.locator("#save").is_enabled() and pg.locator("#savehint").is_hidden()
         # 10) 서버 오류가 2번 연달아 나면 나머지 사진은 보내지 않고 멈춘다
         calls = []
         def failing(media, b64):
