@@ -221,6 +221,18 @@ td.act button:hover{color:var(--ink);text-decoration:underline}
 .modal img{display:block;margin:0 auto;max-width:none;cursor:zoom-out}
 .modal.fit img{max-width:100%;cursor:zoom-in}
 .modal .mnote{color:#ddd;font-size:.88rem;margin:8px auto 0;max-width:1400px;width:100%}
+/* 이름 정하기 창 */
+.dlgwrap{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+.dlg{background:#fff;border-radius:16px;padding:26px;width:100%;max-width:560px;max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.dlg h2{font-size:1.4rem;margin:0 0 6px}
+.dlg .hint{margin-bottom:16px}
+.dlg .field{display:flex;flex-direction:column;gap:4px;margin-bottom:14px}
+.dlg .field span{font-weight:700}
+.dlg .field small{color:var(--muted);font-size:.88rem}
+.dlg .field input{font:inherit;font-size:1.15rem;font-weight:600;padding:12px 14px;border:1.5px solid var(--line-strong);border-radius:10px;min-height:54px}
+.dlg .field input:focus{border-color:var(--ink);outline:none;box-shadow:0 0 0 2px var(--ink)}
+.dlgbtns{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
+.dlgbtns .primary{min-height:54px}
 footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-size:.85rem}
 
 @media (max-width:1023px){ .top-in .steps{margin-left:0;width:100%} }
@@ -360,6 +372,18 @@ footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-siz
   </section>
 </main>
 <footer>피코푸드 · 올린 사진은 서버에 저장되지 않습니다.</footer>
+
+<div class="dlgwrap" id="namedlg" hidden>
+  <form class="dlg" id="nameform" role="dialog" aria-modal="true" aria-labelledby="dlgtitle">
+    <h2 id="dlgtitle">엑셀 이름을 정해 주세요</h2>
+    <p class="hint">엑셀 파일 이름과 엑셀 첫 줄 제목으로 쓰입니다. 비워 두면 「장부1」처럼 붙습니다.</p>
+    <div id="dlgfields"></div>
+    <div class="dlgbtns">
+      <button type="button" id="dlgcancel">취소</button>
+      <button type="submit" id="dlgok" class="primary">이 이름으로 변환 시작</button>
+    </div>
+  </form>
+</div>
 
 <div class="modal fit" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="mname">
   <div class="mhead">

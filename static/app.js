@@ -205,7 +205,7 @@ function renderBooks(){
     head.append(el('b',null,'엑셀 '+(bi+1)));
     const name=el('input'); name.type='text'; name.value=b.name; name.placeholder='장부'+(bi+1);
     name.setAttribute('aria-label','엑셀 '+(bi+1)+' 파일 이름');
-    name.addEventListener('input',()=>{ b.name=name.value; renderTabs(); renderSaveInfo(); });
+    name.addEventListener('input',()=>{ b.name=name.value; b.asked=true; renderTabs(); renderSaveInfo(); });
     head.append(name, el('span','bsize', b.files.length+'장'));
     if (editable && n>1) head.append(btn('엑셀 빼기','엑셀 '+(bi+1)+' 빼기',()=>{ if (removeBook(bi)) renderAll(); },'bremove'));
     box.append(head);
@@ -265,11 +265,43 @@ function setProgress(pct, working){
   if (pct===null) return;
   const fill=$('#barfill'); fill.style.width=pct+'%'; fill.classList.toggle('working', !!working);
 }
+// 변환을 시작할 때 아직 이름을 묻지 않은 엑셀의 이름을 받는다
+function askNames(books){
+  return new Promise(resolve=>{
+    const wrap=$('#namedlg'), box=$('#dlgfields'); box.textContent='';
+    const inputs=[];
+    books.forEach(b=>{
+      const bi=state.books.indexOf(b);
+      const f=el('label','field');
+      const t=el('input'); t.type='text'; t.value=b.name; t.placeholder='장부'+(bi+1); t.maxLength=80;
+      f.append(el('span',null, books.length>1 || state.books.length>1 ? '엑셀 '+(bi+1)+' 이름' : '엑셀 이름'), t,
+               el('small',null,'사진 '+b.files.length+'장 · 예: 거래처 이름, 2026년 11월'));
+      box.append(f); inputs.push([b,t]);
+    });
+    const prev=document.activeElement;
+    const close=(ok)=>{
+      wrap.hidden=true; $('#nameform').onsubmit=null; $('#dlgcancel').onclick=null; document.removeEventListener('keydown',onKey,true);
+      if (ok) inputs.forEach(([b,t])=>{ b.name=t.value.trim(); b.asked=true; });
+      if (prev && prev.focus) try{ prev.focus({preventScroll:true}); }catch(e){}
+      resolve(ok);
+    };
+    const onKey=(e)=>{ if (e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(false); } };
+    $('#nameform').onsubmit=(e)=>{ e.preventDefault(); close(true); };
+    $('#dlgcancel').onclick=()=>close(false);
+    document.addEventListener('keydown',onKey,true);
+    wrap.hidden=false; inputs[0][1].focus(); inputs[0][1].select();
+  });
+}
 async function convertAll(){
   if (state.busy) return;
   if (!getCode()){ showCodeField(true,true); setStatus('접속 코드를 먼저 입력하고 「저장」을 눌러 주세요.'); return; }
   const todo = state.files.filter(f=>!f.demo && f.status!=='done');
   if (!todo.length) return;
+  const unnamed = state.books.filter(b=>!b.asked && b.files.some(f=>!f.demo && f.status!=='done'));
+  if (unnamed.length){
+    if (!(await askNames(unnamed))){ setStatus('변환을 시작하지 않았습니다. 준비가 되면 「변환 시작」을 눌러 주세요.'); return; }
+    renderBooks();
+  }
   state.busy=true; state.ctl=new AbortController();
   showView('result'); $('#savemsg').textContent='';
   updateButtons(); renderLists(); renderResult();
@@ -521,7 +553,8 @@ function safeFileName(name){
 }
 function exportRows(gi){
   const g = groups()[gi]; const res = state.res[gi] || {issues:[]};
-  return groupItems(g).map((x,i)=>Object.assign({}, x.row, {note:(res.issues[i]||[]).map(m=>m.msg).join(' / ')||null}));
+  // 엑셀에는 장부 내용만 넣는다 (검산 안내는 화면에서만 보여 준다)
+  return groupItems(g).map(x=>Object.assign({}, x.row));
 }
 function download(bytes, filename){
   const blob = new Blob([bytes], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
@@ -553,7 +586,7 @@ function saveGroups(list){
   made.forEach(x=>download(x.bytes, x.fn));
   m.className='msg ok';
   m.textContent = made.length+'개 파일을 저장했습니다: '+made.map(x=>x.fn).join(', ')+'. 다운로드 폴더를 확인하세요.'
-    + (flagged ? ' 아직 확인이 필요한 줄 '+flagged+'개는 엑셀의 「검산」 칸에 표시해 두었습니다.' : '');
+    + (flagged ? ' 화면에 아직 확인이 필요한 빨간 줄 '+flagged+'개가 남아 있습니다.' : '');
   if (made.length>1){
     // 브라우저가 두 번째 파일부터 막았을 때를 위해 하나씩 받는 버튼도 둔다
     const box=$('#again'); box.append(el('span','hint','파일이 다 안 받아졌다면 하나씩 눌러 받으세요:'));
@@ -575,8 +608,8 @@ function renderSaveInfo(){
 }
 async function copyTable(){
   const m=$('#savemsg'); const rows=exportRows(state.cur); const cols=visibleCols(rows);
-  const head=cols.map(c=>c.l).concat(['검산']).join('\t');
-  const body=rows.map(r=>cols.map(c=>r[c.k]===null||r[c.k]===undefined?'':String(r[c.k]).replace(/[\t\r\n]+/g,' ')).concat([r.note||'']).join('\t')).join('\n');
+  const head=cols.map(c=>c.l).join('\t');
+  const body=rows.map(r=>cols.map(c=>r[c.k]===null||r[c.k]===undefined?'':String(r[c.k]).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
   try{ await navigator.clipboard.writeText(head+'\n'+body); m.className='msg ok'; m.textContent='지금 보고 있는 표를 복사했습니다. 엑셀에서 붙여넣기(Ctrl+V) 하세요.'; }
   catch(e){ m.className='msg err'; m.textContent='복사하지 못했습니다. 이 화면에서는 클립보드를 쓸 수 없습니다.'; }
 }
@@ -620,7 +653,7 @@ function renderAll(){
 }
 
 $('#back').onclick=goBack;
-$('#fnameinput').addEventListener('input',e=>{ const g=curGroup(); if (!g) return; g.book.name=e.target.value; renderTabs(); renderBooks(); });
+$('#fnameinput').addEventListener('input',e=>{ const g=curGroup(); if (!g) return; g.book.name=e.target.value; g.book.asked=true; renderTabs(); renderBooks(); });
 $('#toresult').onclick=()=>showView('result');
 $('#bookminus').onclick=()=>setBookCount(state.books.length-1);
 $('#bookplus').onclick=()=>setBookCount(state.books.length+1);

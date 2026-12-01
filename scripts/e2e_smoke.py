@@ -46,6 +46,16 @@ def add_photos(pg, files, book=0):
     pg.locator(".book").nth(book).locator("input.bfile").set_input_files(files)
 
 
+def start(pg, names=None):
+    """「변환 시작」을 누르고, 엑셀 이름 창이 뜨면 (names 가 있으면 채워서) 확인을 누른다."""
+    pg.click("#go")
+    if pg.locator("#namedlg").is_visible():
+        for i, n in enumerate(names or []):
+            pg.locator("#dlgfields input").nth(i).fill(n)
+        pg.click("#dlgok")
+        assert pg.locator("#namedlg").is_hidden()
+
+
 def new_page(b, **kw):
     pg = b.new_page(viewport={"width": 1400, "height": 900}, accept_downloads=True, **kw)
     pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -73,13 +83,20 @@ try:
         print("접속 코드 저장 확인:", pg.inner_text("#codestate"))
         pg.click("#codechange")
         # 1) 틀린 코드
-        pg.fill("#code", "wrong"); add_photos(pg, PNGS[0]); pg.click("#go")
+        pg.fill("#code", "wrong"); add_photos(pg, PNGS[0])
+        # 변환 시작 → 엑셀 이름 창: 취소하면 시작하지 않고, 이름을 넣고 확인하면 그 이름이 쓰인다
+        pg.click("#go"); assert pg.locator("#namedlg").is_visible()
+        assert pg.evaluate("document.activeElement === document.querySelector('#dlgfields input')")
+        pg.click("#dlgcancel"); assert pg.locator("#namedlg").is_hidden() and pg.locator("#inputView").is_visible()
+        start(pg, ["첫 장부"])
         pg.wait_for_selector(".files .chip.err", timeout=10000)
         assert pg.locator("#inputView").is_visible() and not pg.locator("#result").is_visible()  # 코드가 틀리면 입력 화면으로 돌아온다
         assert "접속 코드가 맞지 않아" in pg.inner_text("#istatus")
         print("틀린 코드 안내:", pg.inner_text(".files .item").replace("\n", " "))
         # 2) 맞는 코드
-        pg.fill("#code", "e2e-code"); pg.click("#go")
+        assert pg.locator(".bhead input").input_value() == "첫 장부"
+        pg.fill("#code", "e2e-code"); start(pg)
+        assert pg.locator("#namedlg").is_hidden()  # 한 번 정한 엑셀은 다시 묻지 않는다
         assert pg.locator("#resultView").is_visible() and pg.locator("#inputView").is_hidden()  # 결과 화면으로 넘어감
         pg.wait_for_selector("#tbl tbody tr.data", timeout=15000)
         print("타일:", pg.inner_text("#tiles").replace("\n", " | "))
@@ -133,7 +150,7 @@ try:
         pg.click("#bookplus"); assert pg.locator(".book").count() == 3
         pg.click("#bookminus"); assert pg.locator(".book").count() == 2
         pg.locator(".bhead input").nth(1).fill("둘째 장부")
-        pg.click("#go")
+        start(pg)
         for _ in range(200):
             if pg.locator(".files .chip.done").count() == 4: break
             time.sleep(0.1)
@@ -160,7 +177,7 @@ try:
         # 9) 중지
         pg.click("#reset")
         FAKE["delay"] = 2.0
-        add_photos(pg, PNGS[:2]); pg.click("#go")
+        add_photos(pg, PNGS[:2]); start(pg)
         pg.wait_for_selector("#plist .chip.work", timeout=5000)
         assert pg.locator("#stop").is_enabled()
         pg.click("#stop")
@@ -176,7 +193,7 @@ try:
         extract.call_model = failing
         pg2 = new_page(b)
         pg2.goto(URL)
-        pg2.fill("#code", "e2e-code"); add_photos(pg2, PNGS[:3]); pg2.click("#go")
+        pg2.fill("#code", "e2e-code"); add_photos(pg2, PNGS[:3]); start(pg2)
         pg2.wait_for_selector("#status:has-text('멈췄')", timeout=15000)
         assert len(calls) == 2, calls
         assert "ABC123" in pg2.inner_text("#plist")
@@ -186,5 +203,6 @@ finally:
     server.should_exit = True
 ws = openpyxl.load_workbook(out).active
 assert ws["A1"].value == "e2e 장부" and ws.max_row == 4 + len(DEMO), (ws["A1"].value, ws.max_row)
+assert "검산" not in [c.value for c in ws[4]], [c.value for c in ws[4]]  # 엑셀에는 검산 칸을 넣지 않는다
 assert not errors, errors
 print("E2E OK: 줄", len(DEMO), "엑셀 저장·나누기·중지·처음부터 다시 확인")
