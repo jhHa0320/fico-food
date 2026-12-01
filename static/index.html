@@ -48,7 +48,11 @@ main{max-width:1800px;margin:0 auto;padding:20px 24px 40px;display:grid;grid-tem
 /* 접속 코드 */
 .codebar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:12px;padding:8px 12px;border-radius:8px;background:var(--soft);font-size:.95rem}
 .codefield{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
-.codefield span{font-weight:700}
+.codefield label{font-weight:700}
+.coderow{display:flex;gap:8px}
+.coderow input{flex:1 1 auto;min-width:0}
+.coderow button.primary{min-height:46px;padding:8px 18px;font-size:1rem;white-space:nowrap}
+.codefield small.err{color:var(--bad);font-weight:600}
 .codefield small{color:var(--muted);font-size:.88rem}
 .codefield input{font:inherit;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:#fff;color:var(--ink);min-height:46px}
 
@@ -211,14 +215,17 @@ footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-siz
   <section class="panel left" id="left" aria-labelledby="s1">
     <h2 id="s1">장부 사진</h2>
     <div class="codebar" id="codebar" hidden>
-      <span>접속 코드가 저장되어 있습니다.</span>
+      <span id="codestate">✓ 접속 코드가 저장되어 있습니다.</span>
       <button class="link" id="codechange" type="button">코드 바꾸기</button>
     </div>
-    <label class="codefield" id="codefield">
-      <span>접속 코드</span>
-      <input id="code" type="password" autocomplete="current-password" placeholder="전달받은 접속 코드를 입력하세요">
-      <small>처음 한 번만 입력하면 이 컴퓨터에 기억됩니다.</small>
-    </label>
+    <div class="codefield" id="codefield">
+      <label for="code">접속 코드</label>
+      <div class="coderow">
+        <input id="code" type="password" autocomplete="current-password" placeholder="전달받은 접속 코드">
+        <button id="codesave" type="button" class="primary">저장</button>
+      </div>
+      <small id="codemsg" role="status">입력하고 「저장」을 누르면 맞는지 확인한 뒤 이 컴퓨터에 기억합니다.</small>
+    </div>
 
     <div class="adder" id="drop">
       <label class="addbtn" for="file" tabindex="0" id="addbtn">＋ 사진 추가</label>

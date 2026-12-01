@@ -116,3 +116,25 @@ def test_cost_is_logged(client, png_bytes, fake_model, caplog):
         post(client, png_bytes)
     # 가짜 사용량 입력 1,600 / 출력 200, 가격 $2/$10 → $0.0052
     assert "cost=$0.0052" in caplog.text and "today=1/20" in caplog.text
+
+
+def check(client, code):
+    return client.post("/api/check-code", headers={"X-Access-Code": code})
+
+
+def test_check_code_ok_and_wrong(client, fake_model):
+    assert check(client, "secret-code").json() == {"ok": True}
+    assert check(client, "nope").status_code == 401
+    assert fake_model == []  # 모델 호출(비용) 없음
+
+
+def test_check_code_shares_lockout(client, png_bytes, fake_model):
+    for _ in range(8):
+        assert check(client, "bad").status_code == 401
+    assert check(client, "secret-code").status_code == 429
+    assert post(client, png_bytes).status_code == 429  # 변환도 같이 잠김
+
+
+def test_check_code_fails_closed(client, monkeypatch):
+    monkeypatch.delenv("APP_PASSWORD")
+    assert check(client, "anything").status_code == 503

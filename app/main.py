@@ -167,6 +167,13 @@ async def _read_upload(request: Request) -> tuple[str, bytes]:
         await form.close()
 
 
+@app.post("/api/check-code")
+async def check_code(request: Request):
+    """접속 코드만 확인한다 (모델 호출 없음, 비용 없음). 틀린 횟수 잠금은 변환과 똑같이 적용된다."""
+    _check_access(_client_ip(request), request.headers.get("x-access-code", ""))
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/transcribe")
 async def transcribe(request: Request):
     ip = _client_ip(request)

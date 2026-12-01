@@ -56,6 +56,16 @@ try:
         pg.goto(URL)
         assert pg.locator("#stop").is_visible() and pg.locator("#stop").is_disabled()  # 중지 버튼은 늘 보인다
         assert pg.locator("#rempty").is_visible()
+        # 0) 접속 코드 저장 버튼: 틀리면 안내, 맞으면 접힘
+        pg.fill("#code", "wrong"); pg.click("#codesave")
+        pg.wait_for_selector("#codemsg.err", timeout=5000)
+        assert "맞지 않습니다" in pg.inner_text("#codemsg") and pg.locator("#codefield").is_visible()
+        pg.fill("#code", "e2e-code"); pg.press("#code", "Enter")
+        pg.wait_for_selector("#codebar:not([hidden])", timeout=5000)
+        assert not pg.locator("#codefield").is_visible()
+        assert pg.evaluate("localStorage.getItem('ledger_code')") == "e2e-code"
+        print("접속 코드 저장 확인:", pg.inner_text("#codestate"))
+        pg.click("#codechange")
         # 1) 틀린 코드
         pg.fill("#code", "wrong"); pg.set_input_files("#file", PNGS[0]); pg.click("#go")
         pg.wait_for_selector(".files .chip.err", timeout=10000)

@@ -32,6 +32,28 @@ function showCodeField(open, focus){
   if (open && focus) $('#code').focus();
 }
 function forgetCode(){ try{ localStorage.removeItem('ledger_code'); }catch(e){} $('#code').value=''; showCodeField(true,true); }
+function codeMsg(t, bad){ const m=$('#codemsg'); m.textContent=t; m.classList.toggle('err', !!bad); }
+async function saveCode(){
+  const v = $('#code').value.trim();
+  if (!v){ codeMsg('접속 코드를 입력해 주세요.', true); $('#code').focus(); return; }
+  const b = $('#codesave'); b.disabled = true; b.textContent = '확인 중…';
+  try{
+    const resp = await fetch('/api/check-code', {method:'POST', headers:{'X-Access-Code':v}});
+    let body=null; try{ body = await resp.json(); }catch(_){}
+    if (resp.ok){
+      try{ localStorage.setItem('ledger_code', v); }catch(e){}
+      $('#codestate').textContent = '✓ 접속 코드가 확인되어 저장되었습니다.';
+      showCodeField(false);
+      codeMsg('입력하고 「저장」을 누르면 맞는지 확인한 뒤 이 컴퓨터에 기억합니다.');
+    } else if (resp.status===401){
+      codeMsg('접속 코드가 맞지 않습니다. 받은 코드를 다시 확인해 주세요.', true); $('#code').select();
+    } else {
+      codeMsg((body && typeof body.detail==='string') ? body.detail : '지금은 확인할 수 없습니다. 잠시 뒤 다시 눌러 주세요.', true);
+    }
+  }catch(e){
+    codeMsg('서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.', true);
+  }finally{ b.disabled = false; b.textContent = '저장'; }
+}
 
 // ---------- 숫자 처리 ----------
 const NUMK = new Set(['qty','price','amount','tax','txn','paid','balance']);
@@ -558,7 +580,9 @@ $('#demo2').onclick=()=>loadDemo('demo_summary.json','예시: 거래 요약형 �
 $('#breakit').onclick=breakOne;
 $('#nextbad').onclick=gotoNextBad;
 $('#onlybad').onchange=refreshChecks;
-$('#codechange').onclick=()=>showCodeField(true,true);
+$('#codechange').onclick=()=>{ $('#code').value=''; codeMsg('새 접속 코드를 입력하고 「저장」을 눌러 주세요.'); showCodeField(true,true); };
+$('#codesave').onclick=saveCode;
+$('#code').addEventListener('keydown',e=>{ if (e.key==='Enter' && !e.isComposing){ e.preventDefault(); saveCode(); } });
 $('#mzoom').onclick=toggleZoom; $('#mimg').onclick=toggleZoom; $('#mclose').onclick=closeModal;
 $('#modal').addEventListener('click',e=>{ if (e.target===e.currentTarget) closeModal(); });
 
