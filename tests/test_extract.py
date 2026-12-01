@@ -66,7 +66,8 @@ def test_call_model_parses_tool_use(monkeypatch):
     out = extract.call_model("image/png", "AAAA")
     assert out["rows"] == [{"desc": "x"}] and out["model"] == "model-x" and out["usage"]["input_tokens"] == 10
     kw = client.messages.kwargs
-    assert kw["tool_choice"] == {"type": "tool", "name": "save_rows"}
+    # claude-sonnet-5-5 는 도구 강제(tool/any)를 지원하지 않는다 → auto 여야 한다
+    assert kw["tool_choice"] == {"type": "auto"}
     assert kw["messages"][0]["content"][0]["source"]["data"] == "AAAA"
 
 

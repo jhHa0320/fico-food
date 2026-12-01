@@ -50,7 +50,7 @@ def test_request_shape_and_response_parsing(monkeypatch):
     assert req.url.path == "/v1/messages" and "test-key" in (req.headers.get("x-api-key", "") + req.headers.get("authorization", ""))
     body = json.loads(req.content)
     assert body["model"] == "claude-sonnet-5-5"
-    assert body["tool_choice"] == {"type": "tool", "name": "save_rows"}
+    assert body["tool_choice"] == {"type": "auto"}  # tool/any 는 Sonnet 5.5 에서 400
     assert body["tools"][0]["name"] == "save_rows"
     img = body["messages"][0]["content"][0]
     assert img == {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}
@@ -132,3 +132,37 @@ def test_guard_blocks_real_client():
     """자동 적용되는 no_real_api 가 실제 클라이언트 생성을 막는지 확인."""
     with pytest.raises(AssertionError):
         extract._get_client()
+
+
+def text_message(text):
+    m = message_json()
+    m["content"] = [{"type": "text", "text": text}]
+    m["stop_reason"] = "end_turn"
+    return m
+
+
+def test_text_json_fallback(monkeypatch):
+    """모델이 도구 대신 글로 JSON 을 답해도 읽는다."""
+    text = "다음과 같습니다.\n```json\n" + json.dumps({"rows": ROWS}, ensure_ascii=False) + "\n```"
+    use_transport(monkeypatch, lambda r: httpx.Response(200, json=text_message(text)))
+    out = extract.call_model("image/png", "QUJD")
+    assert out["rows"] == ROWS
+
+
+def test_text_without_json_is_error(monkeypatch):
+    use_transport(monkeypatch, lambda r: httpx.Response(200, json=text_message("표를 찾지 못했습니다.")))
+    with pytest.raises(extract.ExtractError) as e:
+        extract.call_model("image/png", "QUJD")
+    assert e.value.billed and e.value.ref and "오류 번호" in e.value.message
+
+
+def test_sonnet_rejects_forced_tool_choice_is_not_sent(monkeypatch):
+    """실제로 났던 오류: tool_choice type tool/any 를 보내면 400. 우리 요청에는 들어 있지 않아야 한다."""
+    def handler(r):
+        body = json.loads(r.content)
+        if body.get("tool_choice", {}).get("type") in ("tool", "any"):
+            return httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error",
+                "message": 'tool_choice: type "tool" and "any" are not supported for this model.'}})
+        return httpx.Response(200, json=message_json())
+    use_transport(monkeypatch, handler)
+    assert extract.call_model("image/png", "QUJD")["rows"] == ROWS

@@ -2,6 +2,7 @@
 """장부 이미지 -> 행(JSON) 변환. Anthropic API 호출은 이 파일에만 모아 둔다."""
 import base64
 import io
+import json
 import logging
 import os
 import re
@@ -69,7 +70,12 @@ PROMPT = "\n".join([
     "3) 쪽이 시작될 때 날짜 없이 이어지는 줄이 있으면 그대로 날짜 null로 옮깁니다.",
     "4) desc는 이미지에 보이는 글자를 한 글자씩 그대로 옮기고 추측하거나 고치지 마세요. 두 줄로 나뉜 적요는 한 줄로 이어 붙입니다.",
     "5) 장부 제목, 보고 기간, 쪽 번호, 맨 아래 합계 표는 제외하고 거래 행만 옮깁니다.",
+    "결과는 반드시 save_rows 도구를 한 번 호출해서 제출하고, 그 밖의 설명 글은 쓰지 마세요.",
 ])
+
+# 일부 모델(예: claude-sonnet-5-5)은 tool_choice 의 "tool"/"any"(도구 강제)를 지원하지 않는다.
+# 그래서 "auto" 로 두고 지시문으로 도구 사용을 요청한다. 모델이 글로 JSON 을 답하면 그것도 읽는다.
+TOOL_CHOICE = {"type": "auto"}
 
 _nullable = lambda t: {"type": [t, "null"]}
 TOOL = {
@@ -191,7 +197,7 @@ def call_model(media_type: str, image_b64: str) -> dict:
             model=model,
             max_tokens=16000,
             tools=[TOOL],
-            tool_choice={"type": "tool", "name": "save_rows"},
+            tool_choice=TOOL_CHOICE,
             messages=[{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
                 {"type": "text", "text": PROMPT},
@@ -220,10 +226,39 @@ def call_model(media_type: str, image_b64: str) -> dict:
                     "usage": {"input_tokens": getattr(usage, "input_tokens", 0), "output_tokens": getattr(usage, "output_tokens", 0)},
                     "model": model,
                 }
+    usage = getattr(resp, "usage", None)
+    rows = _rows_from_text(resp.content)
+    if rows is not None:
+        log.info("model_text_fallback model=%s rows=%s", safe_log(model, 60), len(rows))
+        return {
+            "rows": rows,
+            "usage": {"input_tokens": getattr(usage, "input_tokens", 0), "output_tokens": getattr(usage, "output_tokens", 0)},
+            "model": model,
+        }
     ref = new_ref()
     log.warning("model_no_tool_use ref=%s model=%s stop_reason=%s", ref, safe_log(model, 60),
                 safe_log(getattr(resp, "stop_reason", "-"), 40))
     raise ExtractError(502, f"표를 읽지 못했습니다. 다시 시도해 주세요. (오류 번호 {ref})", ref=ref, billed=True)
+
+
+def _rows_from_text(content) -> list | None:
+    """도구 대신 글로 답한 경우: 글 안의 JSON({"rows": [...]} 또는 [...])을 찾아 읽는다. 못 찾으면 None."""
+    text = "".join(getattr(b, "text", "") or "" for b in content or [] if getattr(b, "type", "") == "text")
+    if not text.strip():
+        return None
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch not in "{[":
+            continue
+        try:
+            obj, _ = dec.raw_decode(text, i)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("rows"), list):
+            return obj["rows"]
+        if isinstance(obj, list) and obj and all(isinstance(x, dict) for x in obj):
+            return obj
+    return None
 
 
 def _api_error(e, model: str) -> ExtractError:

@@ -79,7 +79,7 @@ def exact(path, real=False):
     media, b64, model = estimate(path, label=str(path))
     content = [{"type": "image", "source": {"type": "base64", "media_type": media, "data": b64}},
                {"type": "text", "text": extract.PROMPT}]
-    kw = dict(model=model, tools=[extract.TOOL], tool_choice={"type": "tool", "name": "save_rows"},
+    kw = dict(model=model, tools=[extract.TOOL], tool_choice=extract.TOOL_CHOICE,
               messages=[{"role": "user", "content": content}])
     n = client.messages.count_tokens(**kw).input_tokens
     pin, pout = price_for(model)
