@@ -10,6 +10,7 @@ ALLOWED_TYPES = {"image/png", "image/jpeg", "image/webp"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_LONG_EDGE = 2576          # 이보다 크면 줄여서 보낸다 (큰 이미지는 어차피 API에서 줄어든다)
 MAX_BASE64_BYTES = 4_500_000  # API 이미지 5MB 제한 여유
+MAX_PIXELS = 40_000_000       # 이보다 해상도가 크면 거부 (작은 파일로 메모리를 터뜨리는 이미지 방지)
 DEFAULT_MODEL = "claude-sonnet-5-5"
 ROW_KEYS = ["date", "gubun", "account", "desc", "qty", "price", "amount", "tax", "txn", "paid", "balance"]
 NUM_KEYS = {"qty", "price", "amount", "tax", "txn", "paid", "balance"}
@@ -65,10 +66,17 @@ TOOL = {
 def prepare_image(data: bytes) -> tuple[str, str]:
     """업로드된 이미지를 검증하고 (media_type, base64) 로 돌려준다. 너무 크면 줄인다."""
     try:
-        img = Image.open(io.BytesIO(data))
-        img.load()
+        img = Image.open(io.BytesIO(data))  # 여기서는 머리 정보만 읽는다
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise ExtractError(400, "이미지를 읽을 수 없습니다. PNG 또는 JPG 파일인지 확인해 주세요.")
+    if img.format not in ("PNG", "JPEG", "WEBP"):
+        raise ExtractError(400, "PNG, JPG, WebP 이미지만 올릴 수 있습니다.")
+    if img.width * img.height > MAX_PIXELS:
+        raise ExtractError(413, "사진 해상도가 너무 큽니다. 크기를 줄여서 올려 주세요.")
+    try:
+        img.load()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise ExtractError(400, "이미지를 읽을 수 없습니다. 파일이 손상되지 않았는지 확인해 주세요.")
     img = ImageOps.exif_transpose(img).convert("RGB")
     long_edge = max(img.size)
     if long_edge > MAX_LONG_EDGE:

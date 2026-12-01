@@ -17,3 +17,5 @@ services:
         value: "150"         # 하루에 변환할 수 있는 최대 쪽 수 (비용 상한)
       - key: RATE_PER_MIN
         value: "6"
+      - key: GLOBAL_RATE_PER_MIN
+        value: "20"          # IP 와 무관한 전체 분당 한도

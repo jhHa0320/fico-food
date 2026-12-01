@@ -32,6 +32,7 @@ try:
         b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH", "/usr/bin/google-chrome"), args=["--no-sandbox"])
         pg = b.new_page(viewport={"width": 1200, "height": 900}, accept_downloads=True)
         pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text else None)  # CSP 위반 등
         pg.goto("http://127.0.0.1:8799/")
         # 1) 틀린 코드
         pg.fill("#code", "wrong"); pg.set_input_files("#file", str(png)); pg.click("#go")

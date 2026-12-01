@@ -9,6 +9,15 @@ from app import extract, main
 
 
 @pytest.fixture(autouse=True)
+def no_real_api(monkeypatch):
+    """어떤 테스트도 실제 Anthropic API 를 부르지 못하게 막는다. 필요한 테스트는 가짜 클라이언트로 덮어쓴다."""
+    def forbidden():
+        raise AssertionError("테스트에서 실제 Anthropic 클라이언트를 만들려고 했습니다. call_model 또는 _get_client 를 가짜로 바꾸세요.")
+    monkeypatch.setattr(extract, "_get_client", forbidden)
+    monkeypatch.setattr(extract, "_client", None)
+
+
+@pytest.fixture(autouse=True)
 def env(monkeypatch):
     monkeypatch.setenv("APP_PASSWORD", "secret-code")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
