@@ -89,11 +89,11 @@ def test_tool_schema_has_all_keys():
     props = extract.TOOL["input_schema"]["properties"]["rows"]["items"]["properties"]
     assert list(props) == extract.ROW_KEYS + ["extra"]
     top = extract.TOOL["input_schema"]
-    assert set(top["required"]) == {"rows", "title", "header_lines", "columns", "footer_rows"}
+    assert set(top["required"]) == {"rows", "title", "header_lines", "columns", "footer_rows", "table_lines"}
 
 
 def test_prompt_asks_for_layout_as_printed():
-    for word in ("title", "header_lines", "columns", "footer_rows", "보이는 그대로"):
+    for word in ("title", "header_lines", "columns", "footer_rows", "table_lines", "보이는 그대로"):
         assert word in extract.PROMPT
 
 
@@ -112,7 +112,7 @@ def test_normalize_meta_cleans_and_aligns():
 
 
 def test_normalize_meta_handles_garbage():
-    assert extract.normalize_meta(None) == {"title": None, "header_lines": [], "columns": [], "footer_rows": []}
+    assert extract.normalize_meta(None) == {"title": None, "header_lines": [], "columns": [], "footer_rows": [], "table_lines": None}
     assert extract.normalize_meta({"title": 5, "columns": "x", "footer_rows": {"a": 1}})["columns"] == []
 
 
@@ -148,3 +148,12 @@ def test_client_limits_retries_and_timeout(monkeypatch):
     monkeypatch.setattr(extract, "_client", None)
     extract._real_get_client()
     assert seen == {"max_retries": 1, "timeout": 600.0}
+
+
+def test_table_lines_normalized_against_columns():
+    cols = [{"label": "일자", "key": "date"}, {"label": "적요", "key": "desc"}, {"label": "잔액", "key": "balance"}]
+    m = extract.normalize_meta({"columns": cols, "table_lines": {
+        "vertical_after": ["적요", "없는열", "적요", 5], "row_lines": "transaction", "outer_box": True, "header_shaded": "yes"}})
+    assert m["table_lines"] == {"vertical_after": ["적요"], "row_lines": "transaction", "outer_box": True, "header_shaded": None}
+    assert extract.normalize_meta({"columns": cols, "table_lines": {"row_lines": "zigzag"}})["table_lines"] is None
+    assert extract.normalize_meta({"columns": cols, "table_lines": "grid"})["table_lines"] is None

@@ -111,3 +111,44 @@ def test_xlsx_never_writes_note_column(tmp_path):
     ws = build(tmp_path, [{"date": "2026-01-05", "desc": "가", "txn": 1, "note": "틀림"}], {"title": "t"}).active
     assert ws["A1"].value == "t" and "검산" not in [c.value for c in ws[3]] and ws.freeze_panes == "A4"
     assert all(c.value != "틀림" for row in ws.iter_rows() for c in row)
+
+
+def test_xlsx_borders_follow_table_lines(tmp_path):
+    """사진의 선 모양대로: 거래가 바뀔 때만 가로선, 지정한 열 왼쪽에만 세로선, 바깥 테두리, 음영 없는 열 이름 줄."""
+    openpyxl = pytest.importorskip("openpyxl")
+    out = tmp_path / "lines.xlsx"
+    spec = [{"key": k, "label": k} for k in ("date", "gubun", "desc", "amount", "balance")]
+    rows = [{"date": "2026-01-05", "gubun": "출고", "desc": "가", "amount": 1, "balance": 1},
+            {"desc": "나", "amount": 2},
+            {"date": "2026-01-06", "gubun": "입금", "desc": "다", "balance": 3}]
+    run_node(f"const {{buildXlsx}} = require('{STATIC / 'xlsx.js'}'); const fs=require('fs');"
+             f"fs.writeFileSync('{out}', buildXlsx({json.dumps(rows, ensure_ascii=False)},"
+             f"{{columnSpec:{json.dumps(spec)}, lines:{{vertical:[2], rows:'transaction', outer:true, headerShaded:false}}}}));")
+    ws = openpyxl.load_workbook(out).active
+    b = lambda ref: ws[ref].border
+    has = lambda side: side is not None and side.style == "thin"
+    # 1행 = 열 이름(위아래 선, 음영 없음)
+    assert has(b("A1").top) and has(b("A1").bottom) and ws["A1"].fill.fgColor.rgb in (None, "00000000")
+    # 세로선: A 왼쪽(바깥), C 왼쪽(지정), E 오른쪽(바깥). B 왼쪽은 없음
+    assert has(b("A2").left) and has(b("C2").left) and has(b("E2").right) and not has(b("B2").left)
+    # 가로선: 같은 거래의 둘째 줄(3행)은 위 선 없음, 새 거래(4행)는 위 선 있음, 마지막 줄은 아래 선(바깥)
+    assert not has(b("C3").top) and has(b("C4").top) and has(b("C4").bottom)
+    # 값이 없는 칸도 테두리를 그린다
+    assert ws["E3"].value is None and has(b("E3").right)
+
+
+def test_xlsx_grid_when_no_lines(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    out = tmp_path / "grid.xlsx"
+    run_node(f"const {{buildXlsx}} = require('{STATIC / 'xlsx.js'}'); const fs=require('fs');"
+             f"fs.writeFileSync('{out}', buildXlsx([{{desc:'가', amount:1}},{{desc:'나'}}], {{}}));")
+    ws = openpyxl.load_workbook(out).active
+    # 격자: 모든 칸에 왼쪽·위 선, 마지막 열에 오른쪽 선, 마지막 줄에 아래 선 (선은 한 번씩만 그린다)
+    last_col = ws.max_column
+    for row in ws.iter_rows(min_row=1, max_row=ws.max_row):
+        for c in row:
+            assert c.border.left.style == "thin" and c.border.top.style == "thin", c.coordinate
+            if c.column == last_col:
+                assert c.border.right.style == "thin"
+            if c.row == ws.max_row:
+                assert c.border.bottom.style == "thin"

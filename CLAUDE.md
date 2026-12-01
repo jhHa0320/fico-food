@@ -8,8 +8,9 @@
 - `static/`: 의존성 없는 순수 JS. `index.html`(입력 화면 → 결과 화면), `app.css`, `app.js`, `verify.js`(자동 검산), `xlsx.js`(엑셀 직접 생성, zip store 방식). 테스트용 가상 데이터는 `tests/fixtures/demo_*.json`.
 - 행 스키마(전 구간 공통): `date, gubun, account, desc, qty, price, amount, tax, txn, paid, balance` (없으면 null).
   - 행에 맞는 키가 없는 인쇄 열은 `extra: {열 이름: 값}`.
-- `/api/transcribe` 응답: `{rows, meta:{title, header_lines, columns:[{label,key}], footer_rows}}` (모델 이름·토큰은 로그에만).
-  - 엑셀은 **사진과 같은 모양**으로 만든다: 사진의 제목, 머리 글줄, 인쇄된 열 이름과 순서, 합계 줄.
+- `/api/transcribe` 응답: `{rows, meta:{title, header_lines, columns:[{label,key}], footer_rows, table_lines}}` (모델 이름·토큰은 로그에만).
+  - `table_lines`: 사진의 표 선 모양 `{vertical_after:[열 이름], row_lines: every_row|transaction|none, outer_box, header_shaded}`. 없으면 엑셀은 격자.
+  - 엑셀은 **사진과 같은 모양**으로 만든다: 사진의 제목, 머리 글줄, 인쇄된 열 이름과 순서, 합계 줄, 표 선(테두리).
   - 사용자가 정한 엑셀 이름은 **파일 이름에만** 쓰고 엑셀 내용에는 넣지 않는다. 엑셀에 검산 칸을 넣지 않는다(검산은 화면의 빨간 줄로만).
 
 ## 명령

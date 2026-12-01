@@ -32,6 +32,8 @@ META = {
     "columns": [{"label": l, "key": k} for l, k in zip(LABELS, KEYS)],
     "footer_rows": [["합 계", None, None, None, None, None, f"{tot('amount'):,.0f}", tot("tax"), tot("txn"), tot("paid"),
                      DEMO[-1]["balance"]]],
+    # 사진의 선 모양: 계정(3번째) 뒤와 부가세(8번째) 뒤에 세로선, 거래가 바뀔 때만 가로선
+    "table_lines": {"vertical_after": [LABELS[2], LABELS[7]], "row_lines": "transaction", "outer_box": True, "header_shaded": False},
 }
 
 
@@ -243,6 +245,13 @@ ws = openpyxl.load_workbook(out).active
 # 저장한 엑셀이 사진 모양 그대로인지: 제목 → 머리 줄 → 빈 줄 → 인쇄된 열 이름 → 데이터 → 합계 줄
 vals = lambda r: [c.value for c in ws[r]]
 assert ws["A1"].value == META["title"], ws["A1"].value          # 사용자가 정한 이름("e2e 장부")은 엑셀 안에 없다
+# 테두리가 사진의 선 모양을 따른다
+_hdr = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == LABELS[0])
+_thin = lambda side: side is not None and side.style == "thin"
+assert _thin(ws.cell(_hdr + 1, 4).border.left) and _thin(ws.cell(_hdr + 1, 9).border.left)   # 지정한 세로선
+assert not _thin(ws.cell(_hdr + 1, 3).border.left)                                         # 그 밖의 열 사이는 선 없음
+assert not _thin(ws.cell(_hdr + 2, 4).border.top) and _thin(ws.cell(_hdr + 4, 4).border.top)  # 같은 거래 안은 가로선 없음, 새 거래는 있음
+print("테두리 확인: 세로선 2개, 거래 단위 가로선")
 assert all(c.value != "e2e 장부" for row in ws.iter_rows() for c in row)
 assert ws["A2"].value == META["header_lines"][0] and ws["A3"].value == META["header_lines"][1] and ws["A4"].value is None
 assert vals(5) == LABELS, vals(5)

@@ -170,7 +170,8 @@ def test_sonnet_rejects_forced_tool_choice_is_not_sent(monkeypatch):
 
 META = {"title": "거 래 처 원 장", "header_lines": ["거래처: (가상)샘플상사", "기간: 2026-01-01 ~ 2026-01-31"],
         "columns": [{"label": "일자", "key": "date"}, {"label": "적요", "key": "desc"}, {"label": "합계금액", "key": "txn"}],
-        "footer_rows": [["합 계", None, 138600]]}
+        "footer_rows": [["합 계", None, 138600]],
+        "table_lines": {"vertical_after": ["적요"], "row_lines": "transaction", "outer_box": True, "header_shaded": False}}
 
 
 def test_layout_meta_round_trip(monkeypatch, png_bytes):
