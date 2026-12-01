@@ -1,7 +1,12 @@
 (function(){
 'use strict';
+/* 화면 구성
+   왼쪽: 접속 코드, 사진 추가, 사진 목록(순서 바꾸기·빼기·엑셀 나누기), 변환 시작/중지/처음부터 다시
+   오른쪽: 엑셀별 탭, 검산 결과, 고칠 수 있는 표, 저장
+   엑셀 나누기: 사진 사이에 자른 곳(cuts)을 두면 그 앞뒤가 서로 다른 엑셀 파일(시트 1개)이 된다.
+   검산(verifyRows)은 엑셀(묶음)마다 따로 해서 잔액이 다른 파일로 이어지지 않게 한다. */
 const $ = (s)=>document.querySelector(s);
-const state = { files:[], ctl:null, busy:false, nextId:1, lastRes:null };
+const state = { files:[], cuts:[], names:[], cur:0, res:[], ctl:null, busy:false, nextId:1 };
 const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ERR_COPY = {
@@ -12,6 +17,8 @@ const ERR_COPY = {
 };
 const FATAL = new Set(['unauthorized','rate_limited','network']);
 const copyFor = (c)=> ERR_COPY[c] || ERR_COPY.upstream_error;
+const el = (tag, cls, text)=>{ const e=document.createElement(tag); if (cls) e.className=cls; if (text!==undefined) e.textContent=text; return e; };
+const btn = (text, label, onclick, cls)=>{ const b=el('button', cls||'', text); b.type='button'; if (label){ b.title=label; b.setAttribute('aria-label',label); } b.onclick=onclick; return b; };
 
 // ---------- 접속 코드 ----------
 function savedCode(){ try{ return localStorage.getItem('ledger_code')||''; }catch(e){ return ''; } }
@@ -51,54 +58,129 @@ function fmt(k,v){
   return v.toLocaleString('ko-KR',{maximumFractionDigits:0});
 }
 
-// ---------- 파일 목록 ----------
+// ---------- 엑셀 묶음 ----------
+function gname(i){ const n=(state.names[i]||'').trim(); return n || ('장부'+(i+1)); }
+function groups(){
+  const out=[]; let cur=null;
+  state.files.forEach((f,i)=>{
+    if (!cur || state.cuts.includes(i)){ cur={files:[], start:i}; out.push(cur); }
+    cur.files.push(f);
+  });
+  return out.map((g,i)=>Object.assign(g,{i, name:gname(i), rows:g.files.reduce((n,f)=>n+f.rows.length,0)}));
+}
+function groupOf(fileIndex){
+  let g=0; for (const k of state.cuts) if (k<=fileIndex) g++; return g;
+}
+function addCut(k){
+  if (state.cuts.includes(k)) return;
+  const g = groupOf(k-1);
+  state.cuts.push(k); state.cuts.sort((a,b)=>a-b);
+  state.names.splice(g+1, 0, undefined);
+  renderAll();
+}
+function removeCut(k){
+  const g = groupOf(k);  // 자른 곳 바로 뒤 묶음이 앞 묶음에 합쳐진다
+  state.cuts = state.cuts.filter(x=>x!==k);
+  state.names.splice(g, 1);
+  if (state.cur>=g) state.cur=Math.max(0,state.cur-1);
+  renderAll();
+}
+function fixCuts(){
+  const n=state.files.length;
+  state.cuts = Array.from(new Set(state.cuts)).filter(k=>k>0 && k<n).sort((a,b)=>a-b);
+  const ng = state.files.length ? state.cuts.length+1 : 0;
+  if (state.names.length>ng) state.names.length=ng;
+  if (state.cur>=Math.max(ng,1)) state.cur=Math.max(0,ng-1);
+}
+
+// ---------- 사진 목록 ----------
 const sortByName = (a,b)=> a.name.localeCompare(b.name,'ko',{numeric:true});
-function dropDemo(){ state.files = state.files.filter(f=>!f.demo); }
+function revoke(f){ if (f && f.url){ try{ URL.revokeObjectURL(f.url); }catch(e){} } }
 function addFiles(list){
-  dropDemo();
+  if (state.busy) return;
+  if (state.files.some(f=>f.demo)){ state.files=[]; state.cuts=[]; state.names=[]; state.cur=0; }
+  const batch=[];
   for (const f of Array.from(list)){
     if (!/^image\//.test(f.type)) continue;
     let url=''; try{ url = URL.createObjectURL(f); }catch(e){}
-    state.files.push({id:state.nextId++, file:f, name:f.name, url, status:'idle', rows:[], err:'', chars:0});
+    batch.push({id:state.nextId++, file:f, name:f.name, url, status:'idle', rows:[], err:'', chars:0});
   }
-  state.files.sort(sortByName);
-  setStatus('');
-  renderFiles(); renderTable(); updateButtons();
+  if (!batch.length){ setStatus('PNG, JPG 같은 사진 파일만 올릴 수 있습니다.'); return; }
+  batch.sort(sortByName);
+  state.files.push(...batch);  // 새로 고른 사진은 목록 맨 뒤에 붙인다 (나눠 둔 엑셀은 그대로)
+  setStatus(batch.length+'장을 목록에 넣었습니다.');
+  renderAll();
 }
 function removeFile(i){
-  const f = state.files[i]; if (f && f.url){ try{ URL.revokeObjectURL(f.url); }catch(e){} }
-  state.files.splice(i,1); renderFiles(); renderTable(); updateButtons();
+  const f=state.files[i]; if (!f) return;
+  const g=groupOf(i), size=groups()[g].files.length;
+  revoke(f);
+  state.files.splice(i,1);
+  state.cuts = state.cuts.map(k=> k>i ? k-1 : k);
+  if (size===1){ state.names.splice(g,1); if (state.cur>=g && state.cur>0) state.cur--; }
+  fixCuts(); renderAll();
 }
+function move(i,d){
+  const j=i+d; if (j<0 || j>=state.files.length) return;
+  [state.files[i],state.files[j]]=[state.files[j],state.files[i]];
+  renderAll();
+}
+function resetAll(){
+  const hasWork = state.files.some(f=>!f.demo) || state.files.some(f=>f.rows.length);
+  if (hasWork && !window.confirm('올린 사진과 변환 결과를 모두 지우고 처음부터 다시 할까요?')) return;
+  if (state.ctl) state.ctl.abort();
+  state.files.forEach(revoke);
+  state.files=[]; state.cuts=[]; state.names=[]; state.cur=0; state.res=[];
+  closeModal(); setStatus(''); $('#savemsg').textContent=''; $('#again').hidden=true; $('#again').textContent=''; $('#onlybad').checked=false;
+  renderAll();
+}
+
 function renderFiles(){
   const ul = $('#files'); ul.textContent='';
+  const gs = groups(), editable = !state.busy && !state.files.some(f=>f.demo);
   $('#listempty').hidden = state.files.length>0;
-  $('#filecount').textContent = state.files.length ? ('모두 '+state.files.length+'장') : '';
-  state.files.forEach((f,i)=>{
-    const li = document.createElement('li');
-    if (f.url){
-      const a=document.createElement('a'); a.className='thumb'; a.href=f.url; a.target='_blank'; a.rel='noopener';
-      a.title='눌러서 원본 크게 보기'; a.setAttribute('aria-label',f.name+' 원본 크게 보기');
-      const im=document.createElement('img'); im.src=f.url; im.alt=''; a.append(im); li.append(a);
-    }
-    const name = document.createElement('span'); name.className='name'; name.textContent = (i+1)+'. '+f.name;
-    const chip = document.createElement('span'); chip.className='chip';
-    const label = {idle:'대기',working:'읽는 중…',done:'완료 ('+f.rows.length+'줄)',error:'오류'}[f.status];
-    chip.textContent = f.status==='working' && f.chars ? '읽는 중… ('+f.chars+'초)' : label;
-    if (f.status==='error') chip.classList.add('err');
-    if (f.status==='done') chip.classList.add('done');
-    if (f.status==='working') chip.classList.add('work');
-    li.append(name, chip);
-    if (!f.demo && !state.busy){
-      const up=document.createElement('button'); up.textContent='↑'; up.title='위로'; up.setAttribute('aria-label','위로'); up.disabled=i===0;
-      up.onclick=()=>{ [state.files[i-1],state.files[i]]=[state.files[i],state.files[i-1]]; renderFiles(); renderTable(); };
-      const dn=document.createElement('button'); dn.textContent='↓'; dn.title='아래로'; dn.setAttribute('aria-label','아래로'); dn.disabled=i===state.files.length-1;
-      dn.onclick=()=>{ [state.files[i+1],state.files[i]]=[state.files[i],state.files[i+1]]; renderFiles(); renderTable(); };
-      const rm=document.createElement('button'); rm.textContent='빼기'; rm.onclick=()=>removeFile(i);
-      li.append(up,dn,rm);
-    }
-    if (f.err){ const e=document.createElement('span'); e.className='msg err'; e.style.margin='0'; e.textContent=f.err; li.append(e); }
-    ul.append(li);
+  $('#filecount').textContent = state.files.length ? ('모두 '+state.files.length+'장'+(gs.length>1?' · 엑셀 '+gs.length+'개':'')) : '';
+  $('#cuthint').hidden = !(editable && state.files.length>1 && gs.length===1);
+  gs.forEach(g=>{
+    const h = el('li','ghead');
+    h.append(el('b',null,'엑셀 '+(g.i+1)+' · '+g.files.length+'장'));
+    const name = el('input'); name.type='text'; name.value = state.names[g.i]||''; name.placeholder = '장부'+(g.i+1);
+    name.setAttribute('aria-label','엑셀 '+(g.i+1)+' 파일 이름');
+    name.addEventListener('input',()=>{ state.names[g.i]=name.value; renderTabs(); renderSaveInfo(); });
+    h.append(name);
+    if (g.i>0 && editable) h.append(btn('나누기 취소','엑셀 '+g.i+'과 합치기',()=>removeCut(g.start)));
+    ul.append(h);
+    g.files.forEach((f,k)=>{
+      const i = g.start+k;
+      if (k>0 && editable){
+        const c=el('li','cut'); c.append(btn('✂ 여기서 나누기', (i)+'번과 '+(i+1)+'번 사진 사이에서 엑셀 나누기', ()=>addCut(i))); ul.append(c);
+      }
+      ul.append(renderItem(f,i,editable));
+    });
   });
+}
+function renderItem(f,i,editable){
+  const li = el('li','item'+(f.url?'':' nothumb'));
+  if (f.url){
+    const t = btn('', '원본 크게 보기: '+f.name, ()=>openModal(f,-1), 'thumb');
+    const im = el('img'); im.src=f.url; im.alt=''; t.append(im); li.append(t);
+  }
+  const meta = el('div','meta');
+  meta.append(el('span','name',(i+1)+'. '+f.name));
+  const chip = el('span','chip');
+  chip.textContent = f.status==='working' ? ('읽는 중…'+(f.chars?' ('+f.chars+'초)':''))
+    : ({idle:'대기',done:'완료 ('+f.rows.length+'줄)',error:'오류'}[f.status]);
+  chip.classList.toggle('err', f.status==='error'); chip.classList.toggle('done', f.status==='done'); chip.classList.toggle('work', f.status==='working');
+  meta.append(chip); li.append(meta); f._chip = chip;
+  if (editable){
+    const ctl = el('span','ctl');
+    const up = btn('↑','위로',()=>move(i,-1)); up.disabled = i===0;
+    const dn = btn('↓','아래로',()=>move(i,1)); dn.disabled = i===state.files.length-1;
+    const rm = btn('−','빼기: '+f.name,()=>removeFile(i),'minus');
+    ctl.append(up,dn,rm); li.append(ctl);
+  }
+  if (f.err) li.append(el('p','msg err',f.err));
+  return li;
 }
 
 // ---------- 변환 ----------
@@ -113,15 +195,16 @@ async function convertAll(){
   const todo = state.files.filter(f=>!f.demo && f.status!=='done');
   if (!todo.length) return;
   state.busy=true; state.ctl=new AbortController();
-  $('#stop').hidden=false; updateButtons(); renderFiles();
-  let fatal=false, doneNow=0, serverFails=0, stoppedEarly=false;
+  updateButtons(); renderFiles();
+  let fatal=false, doneNow=0, serverFails=0, stoppedEarly=false, cancelled=false;
   for (let n=0; n<todo.length; n++){
     const f = todo[n];
     f.status='working'; f.err=''; f.chars=0; renderFiles();
     setProgress(n/todo.length*100, true);
     setStatus((n+1)+'/'+todo.length+'번째 사진을 읽는 중입니다. 화면을 닫지 말고 기다려 주세요.');
     const t0 = Date.now();
-    const timer = setInterval(()=>{ f.chars = Math.round((Date.now()-t0)/1000); renderFiles(); }, 1000);
+    // 1초마다 목록 전체를 다시 그리지 않고 상태 글자만 바꾼다 (이름 입력 중 커서가 튀지 않게)
+    const timer = setInterval(()=>{ f.chars = Math.round((Date.now()-t0)/1000); if (f._chip) f._chip.textContent='읽는 중… ('+f.chars+'초)'; }, 1000);
     try{
       const fd = new FormData(); fd.append('file', f.file, f.name);
       const resp = await fetch('/api/transcribe', {method:'POST', body:fd, headers:{'X-Access-Code':getCode()}, signal:state.ctl.signal});
@@ -139,7 +222,7 @@ async function convertAll(){
       serverFails=0;
     }catch(e){
       const code = (e && e.name==='AbortError') ? 'cancelled' : (e && e.code) ? e.code : (e && e.name==='TypeError') ? 'network' : 'upstream_error';
-      if (code==='cancelled'){ f.status='idle'; f.err=''; fatal=true; }
+      if (code==='cancelled'){ f.status='idle'; f.err=''; fatal=true; cancelled=true; }
       else {
         f.status='error'; f.err=(e && e.detail) || copyFor(code); if (FATAL.has(code)) fatal=true;
         // 서버 쪽 오류가 연달아 나면 같은 원인일 가능성이 커서 나머지 사진은 보내지 않는다
@@ -147,157 +230,165 @@ async function convertAll(){
         if (code==='unauthorized') forgetCode();
       }
     }finally{ clearInterval(timer); }
-    renderFiles(); renderTable();
+    if (!state.files.includes(f)) break;  // 처음부터 다시를 누른 경우
+    renderFiles(); renderResult();
     if (fatal) break;
   }
-  state.busy=false; state.ctl=null; $('#stop').hidden=true;
+  state.busy=false; state.ctl=null;
   setProgress(null);
   const done = state.files.filter(f=>f.status==='done').length;
   const failed = state.files.some(f=>f.status==='error');
-  if (stoppedEarly) setStatus('같은 오류가 연달아 나서 나머지 사진은 보내지 않고 멈췄습니다. 사진 옆의 오류 번호를 관리자에게 알려 주세요.');
-  else setStatus(done ? ('변환이 끝났습니다. 아래에서 결과를 확인하세요.'+(failed?' 오류가 난 사진은 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : '');
-  renderFiles(); updateButtons();
-  if (doneNow && !$('#result').hidden) $('#result').scrollIntoView({behavior:reduceMotion?'auto':'smooth', block:'start'});
+  const left = state.files.filter(f=>!f.demo && f.status==='idle').length;
+  if (!state.files.length) setStatus('');
+  else if (stoppedEarly) setStatus('같은 오류가 연달아 나서 나머지 사진은 보내지 않고 멈췄습니다. 사진 옆의 오류 번호를 관리자에게 알려 주세요.');
+  else if (cancelled) setStatus('중지했습니다. 남은 사진 '+left+'장은 「변환 시작」을 다시 누르면 이어서 읽습니다.');
+  else if (state.files.length) setStatus(done ? ('변환이 끝났습니다. 오른쪽에서 결과를 확인하세요.'+(failed?' 오류가 난 사진은 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : '');
+  renderAll();
+  if (doneNow && window.innerWidth<1024) $('#right').scrollIntoView({behavior:reduceMotion?'auto':'smooth', block:'start'});
 }
 
-// ---------- 표 ----------
+// ---------- 결과 표 ----------
 const COLDEFS = [
-  {k:'date',l:'날짜',w:'6.8rem'},{k:'gubun',l:'구분',w:'3.2rem'},{k:'account',l:'계정과목',w:'5rem'},
-  {k:'desc',l:'적요',w:'13.5rem'},{k:'qty',l:'수량',w:'4.5rem',n:1},{k:'price',l:'단가',w:'6rem',n:1},
-  {k:'amount',l:'금액',w:'6.5rem',n:1},{k:'tax',l:'세액',w:'5.5rem',n:1},{k:'txn',l:'거래금액',w:'6.5rem',n:1},
-  {k:'paid',l:'결제액',w:'6.5rem',n:1},{k:'balance',l:'잔액',w:'6.8rem',n:1}
+  {k:'date',l:'날짜',w:'6rem'},{k:'gubun',l:'구분',w:'2.9rem'},{k:'account',l:'계정과목',w:'4.6rem'},
+  {k:'desc',l:'적요',w:'11rem'},{k:'qty',l:'수량',w:'3.9rem',n:1},{k:'price',l:'단가',w:'5.6rem',n:1},
+  {k:'amount',l:'금액',w:'5.6rem',n:1},{k:'tax',l:'세액',w:'5rem',n:1},{k:'txn',l:'거래금액',w:'5.8rem',n:1},
+  {k:'paid',l:'결제액',w:'5.8rem',n:1},{k:'balance',l:'잔액',w:'6.2rem',n:1}
 ];
-function flat(){
-  const out=[];
-  for (const f of state.files) for (const r of f.rows) out.push({row:r,file:f});
+function groupItems(g){
+  const out=[]; if (!g) return out;
+  for (const f of g.files) f.rows.forEach((r,j)=>out.push({row:r,file:f,first:j===0}));
   return out;
 }
-let cellRefs=[]; // [{tr, inputs:{k:input}, note:td}]
+function curGroup(){ const gs=groups(); if (state.cur>=gs.length) state.cur=Math.max(0,gs.length-1); return gs[state.cur]; }
+let cellRefs=[];
 function visibleCols(rows){
   return COLDEFS.filter(c=> !['qty','price','amount','tax'].includes(c.k) || rows.some(r=>r[c.k]!==null && r[c.k]!==undefined));
 }
-function renderTable(){
-  const items = flat(), rows = items.map(x=>x.row);
-  const tbl = $('#tbl'); tbl.textContent=''; cellRefs=[];
-  const has = rows.length>0;
-  $('#result').hidden = !has; $('#savebar').hidden = !has;
+function renderResult(){
+  const has = state.files.some(f=>f.rows.length>0);
+  $('#rempty').hidden = has; $('#result').hidden = !has;
   $('#tools').hidden = !(has && state.files.some(f=>f.demo));
-  if (!has){ refreshChecks(); return; }
-  const cols = visibleCols(rows);
-  const thead = tbl.createTHead().insertRow();
-  const th0=document.createElement('th'); th0.textContent='번호'; thead.append(th0);
-  cols.forEach(c=>{ const th=document.createElement('th'); th.textContent=c.l; th.style.minWidth=c.w; thead.append(th); });
-  const thn=document.createElement('th'); thn.textContent='검산'; thead.append(thn);
-  thead.append(document.createElement('th'));
-  const tb = tbl.createTBody();
-  items.forEach(({row,file},i)=>{
-    const tr = tb.insertRow(); const inputs={};
-    const no=tr.insertCell(); no.className='no'; no.textContent=String(i+1);
-    cols.forEach(c=>{
-      const td = tr.insertCell(); const inp=document.createElement('input');
-      inp.type='text'; inp.value=fmt(c.k,row[c.k]); inp.setAttribute('aria-label',c.l+' '+(i+1)+'번째 줄');
-      if (c.n) inp.className='num';
-      inp.dataset.r=String(i); inp.dataset.k=c.k;
-      inp.addEventListener('focus',()=>showSource(i));
-      inp.addEventListener('keydown',e=>{
-        if (e.key!=='Enter' || e.isComposing) return;
-        e.preventDefault(); inp.dispatchEvent(new Event('change'));
-        moveVert(i, c.k, e.shiftKey ? -1 : 1);
+  renderTable();
+}
+function renderTable(){
+  const g = curGroup(), items = groupItems(g), rows = items.map(x=>x.row);
+  const tbl = $('#tbl'); tbl.textContent=''; cellRefs=[];
+  $('#tablewrap').hidden = !rows.length;
+  if (rows.length){
+    const cols = visibleCols(rows);
+    const thead = tbl.createTHead().insertRow();
+    const th0=el('th',null,'번호'); thead.append(th0);
+    cols.forEach(c=>{ const th=el('th',null,c.l); th.style.minWidth=c.w; thead.append(th); });
+    thead.append(el('th'));
+    const tb = tbl.createTBody();
+    items.forEach(({row,file,first},i)=>{
+      const tr = tb.insertRow(); tr.className='data'; const inputs={};
+      if (first && i>0) tr.classList.add('pagebreak');  // 사진이 바뀌는 곳
+      const no=tr.insertCell(); no.className='no'; no.textContent=String(i+1);
+      cols.forEach(c=>{
+        const td = tr.insertCell(); const inp=document.createElement('input');
+        inp.type='text'; inp.value=fmt(c.k,row[c.k]); inp.setAttribute('aria-label',c.l+' '+(i+1)+'번째 줄');
+        if (c.n) inp.className='num';
+        inp.addEventListener('focus',()=>markRow(i));
+        inp.addEventListener('keydown',e=>{
+          if (e.key!=='Enter' || e.isComposing) return;
+          e.preventDefault(); inp.dispatchEvent(new Event('change'));
+          moveVert(i, c.k, e.shiftKey ? -1 : 1);
+        });
+        inp.addEventListener('change',()=>{
+          if (NUMK.has(c.k)){ const v=toNum(inp.value); row[c.k]=v; inp.value=fmt(c.k,v); }
+          else { row[c.k]=toStr(inp.value); inp.value=row[c.k]||''; }
+          refreshChecks();
+        });
+        td.append(inp); inputs[c.k]=inp;
       });
-      inp.addEventListener('change',()=>{
-        if (NUMK.has(c.k)){ const v=toNum(inp.value); row[c.k]=v; inp.value=fmt(c.k,v); }
-        else { row[c.k]=toStr(inp.value); inp.value=row[c.k]||''; }
-        refreshChecks();
-      });
-      td.append(inp); inputs[c.k]=inp;
+      const act=tr.insertCell(); act.className='act';
+      if (file.url) act.append(btn('원본',(i+1)+'번째 줄의 원본 사진 보기',()=>openModal(file,row)));
+      act.append(btn('✕',(i+1)+'번째 줄 지우기',()=>{ file.rows.splice(file.rows.indexOf(row),1); renderAll(); }));
+      // 검산 안내는 표 폭을 넓히지 않도록 빨간 줄 바로 아래 한 줄로 보여 준다
+      const nr = tb.insertRow(); nr.className='noterow'; nr.hidden=true;
+      const note = nr.insertCell(); note.colSpan = cols.length+2;
+      cellRefs.push({tr,inputs,note,nr,file,row});
     });
-    const note=tr.insertCell(); note.className='note';
-    const del=tr.insertCell(); del.className='del';
-    const b=document.createElement('button'); b.textContent='✕'; b.title='이 줄 지우기'; b.setAttribute('aria-label',(i+1)+'번째 줄 지우기');
-    b.onclick=()=>{ file.rows.splice(file.rows.indexOf(row),1); renderFiles(); renderTable(); updateButtons(); };
-    del.append(b);
-    cellRefs.push({tr,inputs,note,file,row});
-  });
-  $('#workarea').classList.toggle('has-viewer', state.files.some(f=>f.url));
-  curRow=-1; showSource(-1);
+  }
+  curRow=-1;
   refreshChecks();
 }
 let curRow=-1;
+function markRow(i){
+  if (curRow>=0 && cellRefs[curRow]) cellRefs[curRow].tr.classList.remove('cur');
+  curRow=i; if (cellRefs[i]) cellRefs[i].tr.classList.add('cur');
+}
 function moveVert(i,k,d){
   for (let j=i+d; j>=0 && j<cellRefs.length; j+=d){
     const r=cellRefs[j]; if (r.tr.hidden) continue;
     const t=r.inputs[k]; if (t){ t.focus(); t.select(); } return;
   }
 }
-function showSource(i){
-  if (curRow>=0 && cellRefs[curRow]) cellRefs[curRow].tr.classList.remove('cur');
-  curRow=i;
-  const ref=cellRefs[i], img=$('#vimg');
-  if (ref) ref.tr.classList.add('cur');
-  const f = ref && ref.file;
-  if (f && f.url){
-    const pos = f.rows.indexOf(ref.row), n = f.rows.length;
-    const jump = ()=>{
-      // 표 머리(사진 위쪽 약 10%)를 빼고 줄들이 고르게 놓였다고 보고 대략적인 위치로 옮긴다
-      const body=$('#vbody'), H=img.clientHeight;
-      if (!H || $('#viewer').classList.contains('fit')) return;
-      const y = H*(0.10 + 0.86*(pos+0.5)/Math.max(n,1));
-      body.scrollTop = Math.max(0, y - body.clientHeight/2);
-    };
-    if (img.getAttribute('src')!==f.url){ img.onload=jump; img.src=f.url; }
-    img.hidden=false; $('#vempty').hidden=true;
-    $('#vname').textContent=(state.files.indexOf(f)+1)+'번째 사진: '+f.name;
-    jump();
-  } else {
-    img.hidden=true; img.removeAttribute('src'); $('#vempty').hidden=false;
-    $('#vempty').textContent = f && f.demo ? '예시 데이터에는 원본 사진이 없습니다.' : '표의 줄을 누르면 그 줄이 있는 원본 사진이 여기에 나옵니다.';
-    $('#vname').textContent='원본 사진';
-  }
-}
-function toggleZoom(){
-  const v=$('#viewer'); v.classList.toggle('fit');
-  $('#vzoom').textContent = v.classList.contains('fit') ? '크게 보기' : '전체 보기';
-  if (!v.classList.contains('fit')) showSource(curRow);
-}
-function setStep(rows, flagged){
-  const n = !rows ? 1 : (flagged ? 2 : 3);
+function setStep(hasRows, flagged){
+  const n = !hasRows ? 1 : (flagged ? 2 : 3);
   document.querySelectorAll('#steps li').forEach(li=>{
     const s=+li.dataset.s; li.classList.toggle('on', s===n); li.classList.toggle('done', s<n);
   });
 }
+function checkAll(){
+  // 엑셀(묶음)마다 따로 검산한다
+  state.res = groups().map(g=>{
+    const rows = groupItems(g).map(x=>x.row);
+    let res = {issues:rows.map(()=>[]), flagged:0, total:rows.length};
+    try{ if (rows.length) res = verifyRows(rows); }catch(e){ console.error(e); }
+    return res;
+  });
+}
 function refreshChecks(){
-  const items = flat(), rows = items.map(x=>x.row);
-  let res = {issues:rows.map(()=>[]), flagged:0, total:rows.length};
-  try{ if (rows.length) res = verifyRows(rows); }catch(e){ console.error(e); }
+  checkAll();
+  const g = curGroup(), res = state.res[state.cur] || {issues:[],flagged:0,total:0};
+  const rows = groupItems(g).map(x=>x.row);
   if (!res.flagged) $('#onlybad').checked = false;
   const onlyBad = $('#onlybad').checked;
-  rows.forEach((_,i)=>{
-    const ref=cellRefs[i]; if (!ref) return;
+  cellRefs.forEach((ref,i)=>{
     const iss=res.issues[i]||[]; const bad=new Set(); iss.forEach(x=>(x.fields||[]).forEach(k=>bad.add(k)));
     ref.tr.classList.toggle('bad', iss.length>0);
     ref.tr.hidden = onlyBad && iss.length===0;
+    ref.nr.hidden = !iss.length;
     for (const k in ref.inputs) ref.inputs[k].classList.toggle('cell-bad', bad.has(k));
     ref.note.textContent = iss.map(x=>x.msg).join(' / ');
   });
-  state.lastRes = res;
-
   const v=$('#verdict');
-  if (rows.length){
+  if (!rows.length){
+    v.className='verdict none';
+    $('#vtext').textContent='이 엑셀에 들어갈 사진이 아직 변환되지 않았습니다. 왼쪽에서 「변환 시작」을 눌러 주세요.';
+  } else {
     v.className='verdict '+(res.flagged?'bad':'ok');
     $('#vtext').textContent = res.flagged
       ? ('검산이 맞지 않는 줄이 '+res.flagged.toLocaleString('ko-KR')+'개 있습니다. 빨간 줄의 숫자를 원본 사진과 비교해 고쳐 주세요.')
       : '모든 줄이 검산을 통과했습니다. 다만 품목 이름은 검산되지 않으니 원본과 한 번 훑어보세요.';
-    $('#nextbad').hidden = !res.flagged; $('#onlybadwrap').hidden = !res.flagged;
   }
+  $('#nextbad').hidden = !res.flagged; $('#onlybadwrap').hidden = !res.flagged;
   const t=$('#tiles'); t.textContent='';
-  const mk=(n,l,cls)=>{ const d=document.createElement('div'); d.className='tile '+(cls||''); const b=document.createElement('b'); b.textContent=n; const s=document.createElement('span'); s.textContent=l; d.append(b,s); t.append(d); };
+  const mk=(n,l,cls)=>{ const d=el('div','tile '+(cls||'')); d.append(el('b',null,n), el('span',null,l)); t.append(d); };
+  t.hidden = !rows.length;
   if (rows.length){
     mk(rows.length.toLocaleString('ko-KR'),'옮긴 줄 수');
     mk(res.flagged.toLocaleString('ko-KR'), res.flagged? '확인이 필요한 줄':'확인이 필요한 줄 (모두 통과)', res.flagged?'bad':'good');
-    mk(state.files.filter(f=>f.rows.length).length.toLocaleString('ko-KR'),'사진 수');
+    mk(g.files.filter(f=>f.rows.length).length.toLocaleString('ko-KR'),'사진 수');
   }
-  setStep(rows.length, res.flagged);
-  updateButtons();
+  const total = state.res.reduce((n,r)=>n+r.flagged,0);
+  setStep(state.files.some(f=>f.rows.length), total);
+  renderTabs(); renderSaveInfo(); updateButtons();
+}
+function renderTabs(){
+  const gs = groups(), tabs=$('#tabs'); tabs.textContent='';
+  tabs.hidden = gs.length<2;
+  if (gs.length<2) return;
+  gs.forEach(g=>{
+    const r = state.res[g.i] || {flagged:0};
+    const b = btn('', null, ()=>{ state.cur=g.i; $('#onlybad').checked=false; renderTable(); });
+    b.setAttribute('role','tab'); b.setAttribute('aria-selected', String(g.i===state.cur));
+    b.append(document.createTextNode('엑셀 '+(g.i+1)+' · '+g.name+' ('+(g.rows? g.rows+'줄' : '변환 전')+')'));
+    if (g.rows){ const s=el('span','badge'+(r.flagged?'':' ok'), r.flagged? '확인 '+r.flagged : '통과'); b.append(s); }
+    tabs.append(b);
+  });
 }
 let badPtr=-1;
 function gotoNextBad(){
@@ -310,85 +401,170 @@ function gotoNextBad(){
   if (inp) inp.focus({preventScroll:true});
 }
 
-// ---------- 저장·복사 ----------
-function exportRows(){
-  const items=flat(); const res=state.lastRes||{issues:[]};
-  return items.map((x,i)=>Object.assign({}, x.row, {note:(res.issues[i]||[]).map(m=>m.msg).join(' / ')||null}));
+// ---------- 원본 사진 크게 보기 ----------
+let lastFocus=null;
+function openModal(file,row){
+  if (!file || !file.url) return;
+  const m=$('#modal'), img=$('#mimg'), body=$('#mbody');
+  lastFocus=document.activeElement;
+  $('#mname').textContent=(state.files.indexOf(file)+1)+'번째 사진: '+file.name;
+  const pos = row && row!==-1 ? file.rows.indexOf(row) : -1, n=file.rows.length;
+  m.classList.toggle('fit', pos<0);
+  $('#mzoom').textContent = pos<0 ? '크게 보기' : '전체 보기';
+  $('#mnote').hidden = pos<0;
+  const jump=()=>{
+    if (pos<0 || m.classList.contains('fit')){ body.scrollTop=0; return; }
+    // 표 머리(사진 위쪽 약 10%)를 빼고 줄들이 고르게 놓였다고 보고 대략적인 위치로 옮긴다
+    const H=img.clientHeight; if (!H) return;
+    body.scrollTop = Math.max(0, H*(0.10 + 0.86*(pos+0.5)/Math.max(n,1)) - body.clientHeight/2);
+  };
+  m.hidden=false;
+  if (img.getAttribute('src')!==file.url){ img.onload=jump; img.src=file.url; } else jump();
+  $('#mclose').focus();
 }
-async function saveXlsx(){
-  const m=$('#savemsg'); m.className='msg'; m.textContent='';
+function closeModal(){
+  const m=$('#modal'); if (m.hidden) return;
+  m.hidden=true;
+  if (lastFocus && lastFocus.focus) try{ lastFocus.focus({preventScroll:true}); }catch(e){}
+}
+function toggleZoom(){
+  const m=$('#modal'); m.classList.toggle('fit');
+  $('#mzoom').textContent = m.classList.contains('fit') ? '크게 보기' : '전체 보기';
+}
+
+// ---------- 저장·복사 ----------
+function safeFileName(name){
+  const s = String(name||'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').replace(/^[.\s]+|[.\s]+$/g,'').slice(0,80);
+  return s || '장부';
+}
+function exportRows(gi){
+  const g = groups()[gi]; const res = state.res[gi] || {issues:[]};
+  return groupItems(g).map((x,i)=>Object.assign({}, x.row, {note:(res.issues[i]||[]).map(m=>m.msg).join(' / ')||null}));
+}
+function download(bytes, filename){
+  const blob = new Blob([bytes], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const url = URL.createObjectURL(blob);
+  const a = el('a'); a.href=url; a.download=filename;
+  document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 5000);
+}
+function buildFor(g){
+  return buildXlsx(exportRows(g.i), {sheetName:'거래원장', title:g.name, period:null});
+}
+function saveGroups(list){
+  // 브라우저는 클릭과 함께 바로 시작한 다운로드만 막지 않으므로, 파일을 모두 먼저 만든 뒤 기다리지 않고 연달아 내려받는다
+  const m=$('#savemsg'); m.className='msg'; m.textContent=''; $('#again').hidden=true; $('#again').textContent='';
+  checkAll();
+  const used=new Set(); let flagged=0; const made=[];
   try{
-    const bytes = buildXlsx(exportRows(), {sheetName:'거래원장', title:$('#title').value.trim()||null, period:null});
-    const blob = new Blob([bytes], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = '장부_변환결과.xlsx';
-    document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 3000);
-    const fl = state.lastRes ? state.lastRes.flagged : 0;
-    m.className='msg ok';
-    m.textContent = '저장했습니다. 다운로드 폴더를 확인하세요.' + (fl ? ' 아직 확인이 필요한 줄 '+fl+'개가 있어, 엑셀의 「검산」 칸에 표시해 두었습니다.' : '');
+    for (const g of list){
+      let fn = safeFileName(g.name), k=2;
+      while (used.has(fn)) fn = safeFileName(g.name)+'('+(k++)+')';
+      used.add(fn);
+      made.push({g, fn:fn+'.xlsx', bytes:buildFor(g)});
+      flagged += (state.res[g.i]||{flagged:0}).flagged;
+    }
   }catch(e){
-    m.className='msg err';
-    m.textContent = '저장하지 못했습니다. 「표 복사」를 눌러 엑셀에 붙여넣어 주세요.';
+    console.error(e);
+    m.className='msg err'; m.textContent='저장하지 못했습니다. 「표 복사」를 눌러 엑셀에 붙여넣어 주세요.';
+    return;
+  }
+  made.forEach(x=>download(x.bytes, x.fn));
+  m.className='msg ok';
+  m.textContent = made.length+'개 파일을 저장했습니다: '+made.map(x=>x.fn).join(', ')+'. 다운로드 폴더를 확인하세요.'
+    + (flagged ? ' 아직 확인이 필요한 줄 '+flagged+'개는 엑셀의 「검산」 칸에 표시해 두었습니다.' : '');
+  if (made.length>1){
+    // 브라우저가 두 번째 파일부터 막았을 때를 위해 하나씩 받는 버튼도 둔다
+    const box=$('#again'); box.append(el('span','hint','파일이 다 안 받아졌다면 하나씩 눌러 받으세요:'));
+    made.forEach(x=>box.append(btn(x.fn+' 받기', null, ()=>download(buildFor(groups()[x.g.i]||x.g), x.fn))));
+    box.hidden=false;
   }
 }
+function renderSaveInfo(){
+  const gs=groups(), g=curGroup();
+  const ready = gs.filter(x=>x.rows>0);
+  const fn = $('#fname'); fn.textContent='';
+  if (g){
+    fn.append('파일 이름: '); fn.append(el('b',null,safeFileName(g.name)+'.xlsx'));
+    fn.append(gs.length>1 ? ' (이름은 왼쪽 목록에서 바꿀 수 있습니다)' : ' (이름은 왼쪽 「엑셀 1」 칸에서 바꿀 수 있습니다)');
+  }
+  $('#save').textContent = gs.length>1 ? '이 엑셀만 저장' : '엑셀 파일로 저장';
+  $('#save').classList.toggle('primary', gs.length<2);
+  $('#saveall').hidden = gs.length<2;
+  $('#saveall').textContent = '엑셀 '+ready.length+'개 모두 저장';
+  $('#saveall').disabled = !ready.length;
+}
 async function copyTable(){
-  const m=$('#savemsg'); const rows=exportRows(); const cols=visibleCols(rows);
+  const m=$('#savemsg'); const rows=exportRows(state.cur); const cols=visibleCols(rows);
   const head=cols.map(c=>c.l).concat(['검산']).join('\t');
   const body=rows.map(r=>cols.map(c=>r[c.k]===null||r[c.k]===undefined?'':String(r[c.k]).replace(/[\t\r\n]+/g,' ')).concat([r.note||'']).join('\t')).join('\n');
-  try{ await navigator.clipboard.writeText(head+'\n'+body); m.className='msg ok'; m.textContent='복사했습니다. 엑셀에서 붙여넣기(Ctrl+V) 하세요.'; }
+  try{ await navigator.clipboard.writeText(head+'\n'+body); m.className='msg ok'; m.textContent='지금 보고 있는 표를 복사했습니다. 엑셀에서 붙여넣기(Ctrl+V) 하세요.'; }
   catch(e){ m.className='msg err'; m.textContent='복사하지 못했습니다. 이 화면에서는 클립보드를 쓸 수 없습니다.'; }
 }
 
 // ---------- 예시 ----------
 async function loadDemo(url,label){
+  if (state.busy) return;
   try{
     const r = await fetch(url); const data = normalizeRows(await r.json());
+    state.files.forEach(revoke);
     state.files=[{id:state.nextId++, name:label, status:'done', rows:data, err:'', demo:true}];
-    renderFiles(); renderTable(); updateButtons();
+    state.cuts=[]; state.names=['예시 장부']; state.cur=0;
+    renderAll();
     setStatus('예시 데이터입니다. 칸을 고치거나 「오류 하나 넣어 보기」를 눌러 검산을 확인해 보세요.');
   }catch(e){ setStatus('예시를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.'); }
 }
 function breakOne(){
-  const items=flat(); if (!items.length) return;
+  const items=groupItems(curGroup()); if (!items.length) return;
   const cand = items.find((x,i)=> i>2 && x.row.amount!==null) || items.find((x,i)=> i>2 && x.row.txn!==null) || items[0];
   const k = cand.row.amount!==null ? 'amount' : 'txn';
-  cand.row[k] = cand.row[k] + 1000; renderTable();
+  cand.row[k] = (cand.row[k]||0) + 1000; renderTable();
   setStatus('한 칸의 숫자를 일부러 1,000 올렸습니다. 빨간 줄과 안내 문구를 확인해 보세요.');
 }
 
 // ---------- 공통 ----------
 function setStatus(t){ $('#status').textContent=t; }
 function updateButtons(){
-  const hasRows = flat().length>0;
   const pending = state.files.filter(f=>!f.demo && f.status!=='done').length;
   $('#go').disabled = state.busy || !pending;
-  $('#go').textContent = pending ? ('변환 시작 ('+pending+'장)') : '변환 시작';
+  $('#go').textContent = state.busy ? '변환 중…' : (pending ? ('변환 시작 ('+pending+'장)') : '변환 시작');
+  $('#stop').disabled = !state.busy;
+  $('#reset').disabled = !state.files.length;
+  const hasRows = groupItems(curGroup()).length>0;
   $('#save').disabled = !hasRows; $('#copy').disabled = !hasRows;
+  $('#addbtn').setAttribute('aria-disabled', String(state.busy));
+  $('#file').disabled = state.busy;
 }
+function renderAll(){ fixCuts(); renderFiles(); renderResult(); updateButtons(); }
 
 $('#file').addEventListener('change',e=>{ addFiles(e.target.files); e.target.value=''; });
-const drop=$('#drop');
-['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{ e.preventDefault(); drop.classList.add('over'); }));
-['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{ e.preventDefault(); drop.classList.remove('over'); }));
-drop.addEventListener('drop',e=>{ if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
+$('#addbtn').addEventListener('keydown',e=>{ if (e.key==='Enter' || e.key===' '){ e.preventDefault(); if (!state.busy) $('#file').click(); } });
+const left=$('#left');
+['dragenter','dragover'].forEach(ev=>left.addEventListener(ev,e=>{ e.preventDefault(); if (!state.busy) left.classList.add('over'); }));
+['dragleave','drop'].forEach(ev=>left.addEventListener(ev,e=>{ if (ev==='dragleave' && left.contains(e.relatedTarget)) return; e.preventDefault(); left.classList.remove('over'); }));
+left.addEventListener('drop',e=>{ if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
 document.addEventListener('paste',e=>{
   const fs = e.clipboardData && e.clipboardData.files;
   if (fs && fs.length && !state.busy) addFiles(fs);
 });
+document.addEventListener('keydown',e=>{ if (e.key==='Escape') closeModal(); });
 $('#go').onclick=convertAll;
 $('#stop').onclick=()=>{ if (state.ctl) state.ctl.abort(); };
-$('#save').onclick=saveXlsx; $('#copy').onclick=copyTable;
+$('#reset').onclick=resetAll;
+$('#save').onclick=()=>{ const g=curGroup(); if (g) saveGroups([g]); };
+$('#saveall').onclick=()=>saveGroups(groups().filter(g=>g.rows>0));
+$('#copy').onclick=copyTable;
 $('#demo1').onclick=()=>loadDemo('demo_detail.json','예시: 품목 상세형 장부');
 $('#demo2').onclick=()=>loadDemo('demo_summary.json','예시: 거래 요약형 장부');
 $('#breakit').onclick=breakOne;
 $('#nextbad').onclick=gotoNextBad;
 $('#onlybad').onchange=refreshChecks;
 $('#codechange').onclick=()=>showCodeField(true,true);
-$('#vzoom').onclick=toggleZoom; $('#vimg').onclick=toggleZoom;
+$('#mzoom').onclick=toggleZoom; $('#mimg').onclick=toggleZoom; $('#mclose').onclick=closeModal;
+$('#modal').addEventListener('click',e=>{ if (e.target===e.currentTarget) closeModal(); });
 
 (function init(){
   const saved = savedCode();
   if (saved){ $('#code').value = saved; showCodeField(false); } else { showCodeField(true,false); }
-  renderFiles(); renderTable(); updateButtons();
+  renderAll();
 })();
 })();

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """브라우저로 화면~서버를 끝까지 확인하는 스모크 테스트 (Anthropic 호출은 가짜로 대체).
 필요: pip install playwright openpyxl, 크롬. 사용법: CHROME_PATH=/usr/bin/google-chrome python scripts/e2e_smoke.py"""
-import io, json, os, pathlib, sys, threading, time
+import json, os, pathlib, sys, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-os.environ.update(APP_PASSWORD="e2e-code", ANTHROPIC_API_KEY="fake", RATE_PER_MIN="50")
+os.environ.update(APP_PASSWORD="e2e-code", ANTHROPIC_API_KEY="fake", RATE_PER_MIN="50", GLOBAL_RATE_PER_MIN="50")
 
 import uvicorn
 from PIL import Image
@@ -15,7 +15,16 @@ import openpyxl
 from app import extract, main
 
 DEMO = json.loads((ROOT / "static" / "demo_detail.json").read_text(encoding="utf-8"))
-extract.call_model = lambda media, b64: {"rows": DEMO, "usage": {"input_tokens": 1, "output_tokens": 1}, "model": "fake"}
+FAKE = {"delay": 0.0}
+
+
+def fake_model(media, b64):
+    if FAKE["delay"]:
+        time.sleep(FAKE["delay"])
+    return {"rows": DEMO, "usage": {"input_tokens": 1, "output_tokens": 1}, "model": "fake"}
+
+
+extract.call_model = fake_model
 
 server = uvicorn.Server(uvicorn.Config(main.app, host="127.0.0.1", port=8799, log_level="warning"))
 threading.Thread(target=server.run, daemon=True).start()
@@ -23,67 +32,129 @@ for _ in range(50):
     if server.started: break
     time.sleep(0.1)
 
-png = ROOT / "e2e_page.png"
-Image.new("RGB", (600, 400), "white").save(png)
-out = pathlib.Path("/tmp/e2e_result.xlsx")
+TMP = pathlib.Path("/tmp/e2e_smoke"); TMP.mkdir(exist_ok=True)
+PNGS = []
+for i in range(5):
+    q = TMP / f"page_{i + 1:02d}.png"; Image.new("RGB", (600, 400), "white").save(q); PNGS.append(str(q))
+out = TMP / "result.xlsx"
 errors = []
+URL = "http://127.0.0.1:8799/"
+
+
+def new_page(b, **kw):
+    pg = b.new_page(viewport={"width": 1400, "height": 900}, accept_downloads=True, **kw)
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text and "502" not in m.text else None)
+    pg.on("dialog", lambda d: d.accept())  # 「처음부터 다시」 확인 창
+    return pg
+
+
 try:
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH", "/usr/bin/google-chrome"), args=["--no-sandbox"])
-        pg = b.new_page(viewport={"width": 1200, "height": 900}, accept_downloads=True)
-        pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text and "502" not in m.text else None)  # CSP 위반 등
-        pg.goto("http://127.0.0.1:8799/")
+        pg = new_page(b)
+        pg.goto(URL)
+        assert pg.locator("#stop").is_visible() and pg.locator("#stop").is_disabled()  # 중지 버튼은 늘 보인다
+        assert pg.locator("#rempty").is_visible()
         # 1) 틀린 코드
-        pg.fill("#code", "wrong"); pg.set_input_files("#file", str(png)); pg.click("#go")
+        pg.fill("#code", "wrong"); pg.set_input_files("#file", PNGS[0]); pg.click("#go")
         pg.wait_for_selector(".files .chip.err", timeout=10000)
-        assert not pg.locator("#result").is_visible()  # 변환 전에는 결과 영역이 숨겨져 있다
-        print("틀린 코드 안내:", pg.inner_text(".files li").replace("\n", " "))
+        assert not pg.locator("#result").is_visible()
+        print("틀린 코드 안내:", pg.inner_text(".files .item").replace("\n", " "))
         # 2) 맞는 코드
         pg.fill("#code", "e2e-code"); pg.click("#go")
-        pg.wait_for_selector("#tbl tbody tr", timeout=15000)
+        pg.wait_for_selector("#tbl tbody tr.data", timeout=15000)
         print("타일:", pg.inner_text("#tiles").replace("\n", " | "))
-        assert pg.locator("#tbl tbody tr").count() == len(DEMO)
+        assert pg.locator("#tbl tbody tr.data").count() == len(DEMO)
+        assert pg.locator("#rempty").is_hidden()
         # 3) 수정 -> 검산 반응
-        inp = pg.locator("#tbl tbody tr").nth(1).locator("input").nth(6)  # 금액 칸
+        inp = pg.locator("#tbl tbody tr.data").nth(1).locator("input").nth(6)  # 금액 칸
         assert pg.locator("#verdict.ok").is_visible()
         inp.fill("1"); inp.press("Tab")
-        assert pg.locator("#tbl tbody tr.bad").count() >= 1
+        assert pg.locator("#tbl tbody tr.data.bad").count() >= 1
         assert pg.locator("#verdict.bad").is_visible() and pg.locator("#nextbad").is_visible()
         pg.click("#nextbad")
         assert pg.evaluate("document.activeElement.classList.contains('cell-bad')")
         inp.fill(str(DEMO[1]["amount"])); inp.press("Tab")
-        assert pg.locator("#tbl tbody tr.bad").count() == 0
+        assert pg.locator("#tbl tbody tr.data.bad").count() == 0
         assert pg.locator("#verdict.ok").is_visible()
-        # 4) 저장
-        pg.fill("#title", "e2e 장부")
+        # 4) 원본 보기 창
+        pg.locator("#tbl tbody tr.data").nth(3).locator("td.act button", has_text="원본").click()
+        assert pg.locator("#modal").is_visible()
+        pg.keyboard.press("Escape"); assert pg.locator("#modal").is_hidden()
+        # 5) 엑셀 이름 바꾸고 저장
+        pg.fill(".ghead input", "e2e 장부")
         with pg.expect_download() as dl:
             pg.click("#save")
+        assert dl.value.suggested_filename == "e2e 장부.xlsx", dl.value.suggested_filename
         dl.value.save_as(out)
-        # 5) 서버 오류가 2번 연달아 나면 나머지 사진은 보내지 않고 멈춘다
+        # 6) + 로 추가, − 로 빼기
+        pg.set_input_files("#file", PNGS[1])
+        assert pg.locator(".files .item").count() == 2
+        pg.locator(".files .item").nth(1).locator("button.minus").click()
+        assert pg.locator(".files .item").count() == 1
+        # 7) 처음부터 다시 → 모두 지워짐
+        pg.click("#reset")
+        assert pg.locator(".files .item").count() == 0 and pg.locator("#rempty").is_visible() and pg.locator("#result").is_hidden()
+        # 8) 4장을 3장 + 1장으로 나눠 엑셀 2개
+        pg.set_input_files("#file", PNGS[:4])
+        assert pg.locator(".files .item").count() == 4
+        pg.locator(".files .cut button").nth(2).click()   # 3번과 4번 사이
+        assert pg.locator(".files .ghead").count() == 2
+        assert "3장" in pg.locator(".files .ghead").nth(0).inner_text() and "1장" in pg.locator(".files .ghead").nth(1).inner_text()
+        pg.locator(".files .ghead input").nth(1).fill("둘째 장부")
+        pg.click("#go")
+        for _ in range(200):
+            if pg.locator(".files .chip.done").count() == 4: break
+            time.sleep(0.1)
+        assert pg.locator(".files .chip.done").count() == 4
+        assert pg.locator("#tabs button").count() == 2
+        assert pg.locator("#tbl tbody tr.data").count() == 3 * len(DEMO)
+        pg.locator("#tabs button").nth(1).click()
+        assert pg.locator("#tbl tbody tr.data").count() == len(DEMO)
+        downloads = []
+        pg.on("download", lambda d: downloads.append(d))
+        pg.click("#saveall")
+        for _ in range(100):
+            if len(downloads) == 2: break
+            time.sleep(0.1)
+        names = sorted(d.suggested_filename for d in downloads)
+        assert names == ["둘째 장부.xlsx", "장부1.xlsx"], names
+        for d in downloads:
+            path = TMP / d.suggested_filename; d.save_as(path)
+            ws = openpyxl.load_workbook(path).active
+            want = len(DEMO) * (3 if d.suggested_filename == "장부1.xlsx" else 1)
+            assert ws.max_row == 4 + want, (d.suggested_filename, ws.max_row, want)
+            assert ws["A1"].value == d.suggested_filename[:-5]
+        print("엑셀 나누기 확인:", names)
+        # 9) 중지
+        pg.click("#reset")
+        FAKE["delay"] = 2.0
+        pg.set_input_files("#file", PNGS[:2]); pg.click("#go")
+        pg.wait_for_selector(".files .chip.work", timeout=5000)
+        assert pg.locator("#stop").is_enabled()
+        pg.click("#stop")
+        pg.wait_for_selector("#status:has-text('중지했습니다')", timeout=5000)
+        assert pg.locator(".files .chip.done").count() == 0 and pg.locator("#go").is_enabled()
+        print("중지 확인:", pg.inner_text("#status"))
+        FAKE["delay"] = 0.0
+        # 10) 서버 오류가 2번 연달아 나면 나머지 사진은 보내지 않고 멈춘다
         calls = []
         def failing(media, b64):
             calls.append(1)
             raise extract.ExtractError(502, "서버 설정 문제로 변환하지 못했습니다. 관리자에게 오류 번호 ABC123를 알려 주세요.", ref="ABC123")
         extract.call_model = failing
-        pg2 = b.new_page(); pg2.on("pageerror", lambda e: errors.append(str(e)))
-        pg2.goto("http://127.0.0.1:8799/")
-        pngs = []
-        for i in range(3):
-            q = ROOT / f"e2e_fail_{i}.png"; Image.new("RGB", (300, 200), "white").save(q); pngs.append(str(q))
-        try:
-            pg2.fill("#code", "e2e-code"); pg2.set_input_files("#file", pngs); pg2.click("#go")
-            pg2.wait_for_selector("#status:has-text('멈췄')", timeout=15000)
-            assert len(calls) == 2, calls
-            assert "ABC123" in pg2.inner_text("#files")
-            print("연속 오류 멈춤 확인:", pg2.inner_text("#status"))
-        finally:
-            for q in pngs: pathlib.Path(q).unlink(missing_ok=True)
+        pg2 = new_page(b)
+        pg2.goto(URL)
+        pg2.fill("#code", "e2e-code"); pg2.set_input_files("#file", PNGS[:3]); pg2.click("#go")
+        pg2.wait_for_selector("#status:has-text('멈췄')", timeout=15000)
+        assert len(calls) == 2, calls
+        assert "ABC123" in pg2.inner_text("#files")
+        print("연속 오류 멈춤 확인:", pg2.inner_text("#status"))
         b.close()
 finally:
     server.should_exit = True
-    png.unlink(missing_ok=True)
 ws = openpyxl.load_workbook(out).active
 assert ws["A1"].value == "e2e 장부" and ws.max_row == 4 + len(DEMO), (ws["A1"].value, ws.max_row)
 assert not errors, errors
-print("E2E OK: 줄", len(DEMO), "엑셀 저장 확인")
+print("E2E OK: 줄", len(DEMO), "엑셀 저장·나누기·중지·처음부터 다시 확인")
