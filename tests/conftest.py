@@ -30,6 +30,7 @@ def env(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.delenv("DAILY_LIMIT", raising=False)
     monkeypatch.delenv("RATE_PER_MIN", raising=False)
+    monkeypatch.setenv("PRECHECK", "off")  # 사전 검사는 전용 테스트(test_precheck.py)에서만 켠다
     main.reset_limits()
     yield
     main.reset_limits()

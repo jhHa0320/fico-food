@@ -31,6 +31,7 @@
 | `APP_PASSWORD` | 접속 코드 (필수, 없으면 변환 거부) | |
 | `MODEL` | 사용할 모델 | `claude-sonnet-5-5` |
 | `DAILY_LIMIT` | 하루 최대 변환 장수 (한국 시간 기준, 비용 상한) | 20 |
+| `PRECHECK` / `PRECHECK_MODEL` | 장부가 아닌 사진을 싼 모델로 먼저 걸러 냅니다. `PRECHECK=off` 로 끕니다 | 켜짐 / `claude-haiku-5-5` |
 | `RATE_PER_MIN` | 접속자(IP)당 분당 최대 요청 | 6 |
 | `GLOBAL_RATE_PER_MIN` | 전체 분당 최대 요청 | 20 |
 | `PRICE_IN`, `PRICE_OUT`, `KRW_PER_USD` | 로그에 찍는 비용 계산용 (100만 토큰당 달러, 환율) | 2, 10, 1400 |

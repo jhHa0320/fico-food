@@ -57,6 +57,8 @@ CHROME_PATH=/path/to/chrome python scripts/e2e_smoke.py   # 브라우저로 전�
 | `APP_PASSWORD` | 접속 코드 (필수, 16자 이상 권장) | |
 | `MODEL` | 사용할 모델 | `claude-sonnet-5-5` |
 | `DAILY_LIMIT` | 하루 최대 변환 장수 (비용 상한) | 20 |
+| `PRECHECK` | `off` 로 두면 사전 검사(거래처 내역 사진인지 싼 모델로 먼저 확인)를 끕니다 | 켜짐 |
+| `PRECHECK_MODEL` | 사전 검사에 쓸 모델 | `claude-haiku-5-5` |
 | `RATE_PER_MIN` / `GLOBAL_RATE_PER_MIN` | 접속자별 / 전체 분당 요청 한도 | 6 / 20 |
 
 키나 접속 코드가 없으면 변환을 거부합니다. 자세한 배포 방법은 [docs/DEPLOY.md](docs/DEPLOY.md).

@@ -207,6 +207,10 @@ function chipFor(f){
   return chip;
 }
 // 결과 화면의 사진별 진행 상황: 변환 중이거나 끝나지 않은 사진이 있을 때만 보여 준다
+// 사전 검사가 장부가 아니라고 한 사진: 장부가 맞으면 검사 없이 바로 읽게 한다
+function forceBtn(f){
+  return btn('그래도 읽기', f.name+' 장부가 맞으니 검사 없이 읽기', ()=>{ f.force=true; f.notLedger=false; convertAll(); }, 'force');
+}
 function renderProgress(){
   const ul=$('#plist'); ul.textContent='';
   const show = state.busy || state.files.some(f=>f.status!=='done');
@@ -217,6 +221,7 @@ function renderProgress(){
     li.append(el('span',null,(multi?'엑셀 '+(bi+1)+' · ':'')+(k+1)+'. '+f.name));
     const chip=chipFor(f); li.append(chip); f._chip=chip;
     if (f.err) li.append(el('p','msg err',f.err));
+    if (f.notLedger && !state.busy) li.append(forceBtn(f));
     ul.append(li);
   }));
 }
@@ -285,6 +290,7 @@ function renderItem(f,bi,k,editable){
     ctl.append(up,dn,rm); li.append(ctl);
   }
   if (f.err) li.append(el('p','msg err',f.err));
+  if (f.notLedger && editable) li.append(forceBtn(f));
   return li;
 }
 
@@ -336,7 +342,7 @@ async function convertAll(){
   let fatal=false, doneNow=0, serverFails=0, stoppedEarly=false, cancelled=false, badCode=false;
   for (let n=0; n<todo.length; n++){
     const f = todo[n];
-    f.status='working'; f.err=''; f.secs=0; renderLists();
+    f.status='working'; f.err=''; f.notLedger=false; f.secs=0; renderLists();
     setProgress(n/todo.length*100, true);
     setStatus('읽는 중… '+(n+1)+' / '+todo.length+'장 (화면을 닫지 마세요)');
     const t0 = Date.now();
@@ -344,13 +350,14 @@ async function convertAll(){
     const timer = setInterval(()=>{ f.secs = Math.round((Date.now()-t0)/1000); if (f._chip) f._chip.textContent='읽는 중… ('+f.secs+'초)'; }, 1000);
     try{
       const fd = new FormData(); fd.append('file', f.file, f.name);
-      const resp = await fetch('/api/transcribe', {method:'POST', body:fd, headers:codeHeader(getCode()), signal:state.ctl.signal});
+      const resp = await fetch('/api/transcribe', {method:'POST', body:fd, headers:Object.assign(codeHeader(getCode()), f.force ? {'X-Skip-Check':'1'} : {}), signal:state.ctl.signal});
       let body = null; try{ body = await resp.json(); }catch(_){}
       if (!resp.ok){
         const err = new Error('http '+resp.status);
         err.code = resp.status===401 ? 'unauthorized' : resp.status===429 ? 'rate_limited' : 'upstream_error';
         err.detail = (body && typeof body.detail==='string') ? body.detail : '';
         err.status = resp.status;
+        err.notLedger = resp.headers.get('X-Reason')==='not_ledger';
         throw err;
       }
       f.rows = normalizeRows(body && body.rows);
@@ -362,7 +369,7 @@ async function convertAll(){
       const code = (e && e.name==='AbortError') ? 'cancelled' : (e && e.code) ? e.code : (e && e.name==='TypeError') ? 'network' : 'upstream_error';
       if (code==='cancelled'){ f.status='idle'; f.err=''; fatal=true; cancelled=true; }
       else {
-        f.status='error'; f.err=(e && e.detail) || copyFor(code); if (FATAL.has(code)) fatal=true;
+        f.status='error'; f.err=(e && e.detail) || copyFor(code); f.notLedger=!!(e && e.notLedger); if (FATAL.has(code)) fatal=true;
         // 서버 쪽 오류가 연달아 나면 같은 원인일 가능성이 커서 나머지 사진은 보내지 않는다
         if (e && e.status>=500){ serverFails++; if (serverFails>=2){ fatal=true; stoppedEarly=true; } } else serverFails=0;
         if (code==='unauthorized'){ forgetCode(); badCode=true; }
@@ -381,7 +388,7 @@ async function convertAll(){
   else if (badCode){ showView('input'); setStatus('접속 코드가 맞지 않습니다. 코드를 다시 저장한 뒤 「변환 시작」을 눌러 주세요.'); }
   else if (stoppedEarly) setStatus('같은 오류가 연달아 나서 멈췄습니다. 사진 옆의 오류 번호를 관리자에게 알려 주세요.');
   else if (cancelled) setStatus('중지했습니다. 남은 '+left+'장은 「변환 시작」을 다시 누르면 이어서 읽습니다.');
-  else if (state.files.length) setStatus(done ? ('변환이 끝났습니다.'+(failed?' 오류가 난 사진은 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : '');
+  else if (state.files.length) setStatus(done ? ('변환이 끝났습니다.'+(failed?' 오류가 난 사진은 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : (failed ? '읽은 사진이 없습니다. 사진 옆의 안내를 확인해 주세요.' : ''));
   renderAll();
 }
 

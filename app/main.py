@@ -244,12 +244,13 @@ async def transcribe(request: Request):
     _check_quota(ip)
     t0 = time.time()
     try:
-        result = await run_in_threadpool(extract.extract_rows, data)
+        skip = request.headers.get("x-skip-check") == "1"  # 「그래도 읽기」: 사전 검사 없이 바로 읽는다
+        result = await run_in_threadpool(extract.extract_rows, data, skip)
     except extract.ExtractError as e:
         if not e.billed:
             _refund_quota()
         log.info("transcribe fail ip=%s status=%s ref=%s billed=%s bytes=%s", ip, e.status, e.ref or "-", e.billed, len(data))
-        raise HTTPException(e.status, e.message)
+        raise HTTPException(e.status, e.message, headers={"X-Reason": e.reason} if e.reason else None)
     except Exception:
         ref = extract.new_ref()  # 모델 호출 뒤에 났을 수도 있으므로 사용량은 돌려주지 않는다
         log.exception("transcribe unexpected ref=%s ip=%s bytes=%s", ref, ip, len(data))
@@ -257,8 +258,9 @@ async def transcribe(request: Request):
     u = result.get("usage", {})
     usd = extract.cost_usd(result.get("model") or "", u.get("input_tokens"), u.get("output_tokens"))
     krw = usd * _int_env("KRW_PER_USD", 1400)
-    log.info("transcribe ok ip=%s rows=%s in=%s out=%s cost=$%.4f (약 %.0f원) today=%s/%s sec=%.1f", ip,
-             len(result["rows"]), u.get("input_tokens"), u.get("output_tokens"), usd, krw,
+    pre = result.get("precheck_usd") or 0.0
+    log.info("transcribe ok ip=%s rows=%s in=%s out=%s cost=$%.4f (약 %.0f원) precheck=$%.5f today=%s/%s sec=%.1f", ip,
+             len(result["rows"]), u.get("input_tokens"), u.get("output_tokens"), usd, krw, pre,
              _daily["count"], _int_env("DAILY_LIMIT", DEFAULT_DAILY_LIMIT), time.time() - t0)
     # 모델 이름·토큰 수는 로그에만 남기고 화면에는 보내지 않는다
     return JSONResponse({"rows": result["rows"], "meta": result["meta"]}, headers={"Cache-Control": "no-store"})

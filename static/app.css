@@ -89,6 +89,7 @@ footer{text-align:center;color:#9a9a9a;font-size:.85rem;padding:0 16px 28px}
 .item .ctl button{min-height:42px;min-width:42px;padding:0 8px}
 .item .ctl .minus{font-weight:800;font-size:1.2rem}
 .item .msg{grid-column:1/-1;margin:0;font-size:.92rem}
+.item .force{grid-column:1/-1;justify-self:start;min-height:44px;padding:0 16px}
 .actions{display:flex;gap:10px;margin-top:22px}
 .actions #go{flex:1 1 auto;min-height:62px;font-size:1.2rem;border-radius:12px}
 .actions #toresult{min-height:62px}
@@ -103,6 +104,7 @@ footer{text-align:center;color:#9a9a9a;font-size:.85rem;padding:0 16px 28px}
 .plist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:.92rem;max-width:100%}
 .plist li span:first-child{font-weight:600;overflow-wrap:anywhere}
 .plist li .msg{flex-basis:100%;margin:0;font-size:.88rem}
+.plist li .force{min-height:44px;padding:0 16px}
 .plist li.err{border-color:#f3c7c3;background:var(--bad-bg)}
 .waiting{display:grid;place-items:center;text-align:center;color:var(--muted);min-height:300px;border:1px dashed var(--line-strong);border-radius:12px;padding:24px;font-size:1.1rem}
 .tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px;border-bottom:1px solid var(--line)}

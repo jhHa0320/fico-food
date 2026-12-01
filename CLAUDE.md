@@ -4,7 +4,7 @@
 
 ## 구조
 - `app/main.py`: FastAPI. `/api/check-code`(코드만 확인, 비용 없음), `/api/transcribe`(접속 코드, 분당·하루 한도, 무차별 대입 차단), `/healthz`, `static/` 서비스, 보안 헤더(CSP).
-- `app/extract.py`: 이미지 준비(Pillow), Claude 호출(tool_use 로 JSON 강제), 결과 정리. **Anthropic 호출은 이 파일에만 둔다.**
+- `app/extract.py`: 이미지 준비(Pillow), 사전 검사(싼 모델로 거래처 내역 사진인지 먼저 확인), Claude 호출(tool_use 로 JSON 강제), 결과 정리. **Anthropic 호출은 이 파일에만 둔다.**
 - `static/`: 의존성 없는 순수 JS. `index.html`(입력 화면 → 결과 화면), `app.css`, `app.js`, `verify.js`(자동 검산), `xlsx.js`(엑셀 직접 생성, zip store 방식). 테스트용 가상 데이터는 `tests/fixtures/demo_*.json`.
 - 행 스키마(전 구간 공통): `date, gubun, account, desc, qty, price, amount, tax, txn, paid, balance` (없으면 null).
   - 행에 맞는 키가 없는 인쇄 열은 `extra: {열 이름: 값}`.
@@ -29,7 +29,8 @@
 - 화면 스크립트는 `static/app.js`, 스타일은 `static/app.css` 에 둔다. CSP 가 인라인 스크립트·인라인 스타일(`style=""` 포함)을 막는다.
 - 접속 코드는 화면에서 `encodeURIComponent` 로 보내고 서버가 `unquote` 한다(한글 코드 가능). localStorage 에는 서버 확인 뒤에만 저장한다.
 - 접속자 IP 는 `main._client_ip` 만 쓴다 (Cloudflare 헤더 → X-Forwarded-For 맨 뒤). uvicorn `--proxy-headers` 는 위조 가능한 맨 앞 값을 쓰므로 켜지 않는다.
-- 하루 한도: 모델을 부르기 전에 난 실패만 사용량을 돌려준다(`ExtractError(billed=False)`). 모델 호출 뒤의 실패·시간 초과·예상 못 한 오류는 돌려주지 않는다.
+- 하루 한도: 모델을 부르기 전에 난 실패만 사용량을 돌려준다(`ExtractError(billed=False)`). 모델 호출 뒤의 실패·시간 초과·예상 못 한 오류는 돌려주지 않는다. 예외: 사전 검사가 "장부 아님"으로 걸러 본 변환을 하지 않은 경우(싼 검사 비용만 남음)는 돌려준다.
+- 사전 검사(`extract.precheck`)는 확실히 "NO"일 때만 거른다. 오류·모호한 답은 그대로 본 변환을 진행한다(fail open). 걸러진 사진은 화면의 「그래도 읽기」(`X-Skip-Check: 1`)로 검사 없이 읽을 수 있다. 검사 비용은 본 모델 가격 환경변수(`PRICE_IN/OUT`)와 따로 계산한다.
 - API 응답에는 `rows`, `meta` 만 보낸다. 모델 이름·토큰 수는 로그에만.
 - 엑셀 저장은 사진을 모두 읽은 뒤에만 켜진다(「이 엑셀만」은 그 엑셀의 사진, 「모두 저장」은 전체). 잠긴 까닭은 저장 막대에 한 줄로 보여 준다.
 - 화면의 숫자는 반올림해 보여 주지 않는다(입력 칸 글자가 바뀌지 않으면 값도 바꾸지 않는다). 「표 복사」는 `= + - @` 로 시작하는 글자 앞에 `'` 를 붙인다.

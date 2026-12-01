@@ -17,9 +17,12 @@ MAX_LONG_EDGE = 2576          # 이보다 크면 줄여서 보낸다 (큰 이미
 MAX_BASE64_BYTES = 4_500_000  # API 이미지 5MB 제한 여유
 MAX_PIXELS = 40_000_000       # 이보다 해상도가 크면 거부 (작은 파일로 메모리를 터뜨리는 이미지 방지)
 DEFAULT_MODEL = "claude-sonnet-5-5"
+# 사전 검사(장부 사진인지 먼저 확인)용 싼 모델. PRECHECK_MODEL 로 바꾸고, PRECHECK=off 로 끌 수 있다.
+DEFAULT_PRECHECK_MODEL = "claude-haiku-5-5"
+PRECHECK_EDGE = 1200          # 사전 검사에는 사진을 이 크기로 줄여 보낸다 (입력 토큰이 적어 훨씬 쌈)
 # 100만 토큰당 달러 (입력, 출력). 로그에 비용을 찍는 용도. PRICE_IN, PRICE_OUT 환경변수로 바꿀 수 있다.
 # 최신 가격: https://docs.claude.com/en/docs/about-claude/pricing
-PRICES = {"claude-sonnet-5-5": (2.0, 10.0)}
+PRICES = {"claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
 ROW_KEYS = ["date", "gubun", "account", "desc", "qty", "price", "amount", "tax", "txn", "paid", "balance"]
 NUM_KEYS = {"qty", "price", "amount", "tax", "txn", "paid", "balance"}
 
@@ -32,12 +35,14 @@ class ExtractError(Exception):
     message 에는 내부 정보(외부 API 오류 원문, 키, 모델 이름 등)를 넣지 않는다. 자세한 내용은 로그에만 남기고
     화면에는 로그를 찾을 수 있는 오류 번호(ref)만 보여 준다. billed=True 는 모델 호출 비용이 이미 발생한 경우."""
 
-    def __init__(self, status: int, message: str, *, ref: str | None = None, billed: bool = False):
+    def __init__(self, status: int, message: str, *, ref: str | None = None, billed: bool = False,
+                 reason: str | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
         self.ref = ref
         self.billed = billed
+        self.reason = reason  # 화면이 원인별로 다르게 행동해야 할 때만 쓴다 (예: "not_ledger")
 
 
 def new_ref() -> str:
@@ -79,6 +84,13 @@ PROMPT = "\n".join([
     "5) rows 에는 거래 행만 넣고, 제목·머리 글줄·합계 줄은 위의 title, header_lines, footer_rows 에 넣습니다.",
     "6) 모든 글자와 숫자는 이미지에 보이는 그대로 옮기고, 계산해서 채우거나 고치지 마세요.",
     "결과는 반드시 save_rows 도구를 한 번 호출해서 제출하고, 그 밖의 설명 글은 쓰지 마세요.",
+])
+
+PRECHECK_PROMPT = "\n".join([
+    "첨부한 이미지가 '거래처 내역'(거래처별 거래 원장·거래 명세처럼 날짜, 적요, 금액, 잔액 등이 줄지어 인쇄된 장부 표)인지 판별하세요.",
+    "장부 표가 일부만 보이거나 비스듬하거나 흐리거나 글자가 작아도 장부 표이면 YES 입니다.",
+    "사람·풍경·음식·화면 캡처·장부가 아닌 일반 문서처럼 장부 표가 확실히 아닌 경우에만 NO 입니다. 애매하면 YES.",
+    "YES 또는 NO 한 단어만 답하세요.",
 ])
 
 # 일부 모델(예: claude-sonnet-5-5)은 tool_choice 의 "tool"/"any"(도구 강제)를 지원하지 않는다.
@@ -370,6 +382,57 @@ def _api_error(e, model: str) -> ExtractError:
     return ExtractError(502, MSG_CONFIG.format(ref=ref), ref=ref)
 
 
+def _precheck_enabled() -> bool:
+    return os.environ.get("PRECHECK", "on").strip().lower() not in ("off", "0", "false", "no")
+
+
+def _small_b64(image_b64: str) -> tuple[str, str]:
+    """사전 검사용으로 사진을 줄인다 (이미 prepare_image 를 거친 base64). 반환: (media_type, base64)"""
+    img = Image.open(io.BytesIO(base64.b64decode(image_b64))).convert("RGB")
+    if max(img.size) > PRECHECK_EDGE:
+        scale = PRECHECK_EDGE / max(img.size)
+        img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    return "image/jpeg", base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+_VERDICT_RE = re.compile(r"^\W*(YES|NO)\b", re.IGNORECASE)
+
+
+def precheck(image_b64: str) -> tuple[bool | None, float]:
+    """장부 사진인지 싼 모델로 먼저 확인한다. 반환: (True=장부, False=장부 아님, None=판단 못 함, 든 비용 USD).
+    확실히 아니라고 한 경우(False)에만 걸러낸다. 오류·이상한 답은 None 으로 두어 그대로 본 변환을 진행한다(실제 장부가
+    잘못 걸러지는 것보다 비용이 조금 더 드는 편이 낫다)."""
+    model = os.environ.get("PRECHECK_MODEL", DEFAULT_PRECHECK_MODEL)
+    try:
+        media, small = _small_b64(image_b64)
+        resp = _get_client().with_options(timeout=30.0, max_retries=0).messages.create(
+            model=model, max_tokens=10,
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": media, "data": small}},
+                {"type": "text", "text": PRECHECK_PROMPT},
+            ]}],
+        )
+    except Exception as e:  # 사전 검사는 덤이다. 어떤 오류든 본 변환을 막지 않는다 (내용은 로그에만)
+        log.warning("precheck_failed model=%s kind=%s detail=%s", safe_log(model, 60), safe_log(type(e).__name__, 60),
+                    safe_log(getattr(e, "message", "") or "", 200))
+        return None, 0.0
+    usage = getattr(resp, "usage", None)
+    pin, pout = PRICES.get(model, PRICES[DEFAULT_PRECHECK_MODEL])  # PRICE_IN/OUT 환경변수는 본 모델 가격이므로 쓰지 않는다
+    usd = (getattr(usage, "input_tokens", 0) or 0) * pin / 1e6 + (getattr(usage, "output_tokens", 0) or 0) * pout / 1e6
+    text = "".join(getattr(b, "text", "") or "" for b in resp.content or [] if getattr(b, "type", "") == "text")
+    m = _VERDICT_RE.match(text)
+    verdict = None if not m else m.group(1).upper() == "YES"
+    log.info("precheck verdict=%s model=%s in=%s out=%s cost=$%.5f", verdict, safe_log(model, 60),
+             getattr(usage, "input_tokens", "-"), getattr(usage, "output_tokens", "-"), usd)
+    return verdict, usd
+
+
+MSG_NOT_LEDGER = ("거래처 내역(장부 표) 사진이 아닌 것 같습니다. 장부 표가 보이는 사진으로 바꿔 올려 주세요. "
+                  "장부가 맞다면 「그래도 읽기」를 눌러 주세요.")
+
+
 def count_input_tokens(media_type: str, image_b64: str) -> int:
     """변환 요청과 똑같은 입력의 토큰 수를 센다 (count_tokens, 무료). scripts/cost_check.py 용."""
     resp = _get_client().messages.count_tokens(
@@ -382,11 +445,18 @@ def count_input_tokens(media_type: str, image_b64: str) -> int:
     return resp.input_tokens
 
 
-def extract_rows(data: bytes) -> dict:
+def extract_rows(data: bytes, skip_precheck: bool = False) -> dict:
     media, b64 = prepare_image(data)
+    pre_usd = 0.0
+    if not skip_precheck and _precheck_enabled():
+        ok, pre_usd = precheck(b64)
+        if ok is False:
+            # 값싼 사전 검사만 쓰고 끝낸다. 본 변환(비싼 호출)은 하지 않으므로 하루 한도는 돌려준다.
+            raise ExtractError(422, MSG_NOT_LEDGER, billed=False, reason="not_ledger")
     result = call_model(media, b64)
     rows = normalize_rows(result["rows"])
     if not rows:
         # 모델은 이미 호출됐으므로 비용이 난 실패로 센다 (하루 한도 우회 방지)
         raise ExtractError(422, "이미지에서 표의 행을 찾지 못했습니다. 장부 표가 보이는 이미지인지 확인해 주세요.", billed=True)
-    return {"rows": rows, "meta": normalize_meta(result.get("meta")), "usage": result.get("usage", {}), "model": result.get("model")}
+    return {"rows": rows, "meta": normalize_meta(result.get("meta")), "usage": result.get("usage", {}),
+            "model": result.get("model"), "precheck_usd": pre_usd}

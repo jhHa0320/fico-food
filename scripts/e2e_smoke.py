@@ -6,7 +6,8 @@ import json, os, pathlib, sys, threading, time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 CODE = "피코푸드-테스트-코드"   # 한글 접속 코드도 동작해야 한다 (헤더는 encodeURIComponent 로 보낸다)
-os.environ.update(APP_PASSWORD=CODE, ANTHROPIC_API_KEY="fake", RATE_PER_MIN="50", GLOBAL_RATE_PER_MIN="50")
+os.environ.update(APP_PASSWORD=CODE, ANTHROPIC_API_KEY="fake", RATE_PER_MIN="50", GLOBAL_RATE_PER_MIN="50",
+                  PRECHECK="off")  # 사전 검사는 아래 11) 에서만 켠다 (가짜 판정으로)
 
 import uvicorn
 from PIL import Image
@@ -81,7 +82,7 @@ def new_page(b, **kw):
     pg = b.new_page(viewport={"width": 1400, "height": 900}, accept_downloads=True,
                     permissions=["clipboard-read", "clipboard-write"], **kw)
     pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text and "502" not in m.text else None)
+    pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text and "502" not in m.text and "422" not in m.text else None)
     pg.on("dialog", lambda d: d.accept())  # 「처음부터 다시」 확인 창
     return pg
 
@@ -252,6 +253,26 @@ try:
         assert len(calls) == 2, calls
         assert "ABC123" in pg2.inner_text("#plist")
         print("연속 오류 멈춤 확인:", pg2.inner_text("#status"))
+        # 11) 사전 검사가 장부가 아니라고 하면 변환하지 않고, 「그래도 읽기」로 검사 없이 읽을 수 있다
+        extract.call_model = fake_model
+        os.environ["PRECHECK"] = "on"
+        verdicts = []
+        extract.precheck = lambda b64: (verdicts.append(1), (False, 0.0))[1]
+        FAKE["calls"], FAKE["fail_call"] = 0, 0
+        pg3 = new_page(b)
+        pg3.goto(URL)
+        pg3.fill("#code", CODE); add_photos(pg3, PNGS[:2]); start(pg3)
+        pg3.wait_for_selector("#status:has-text('읽은 사진이 없')", timeout=15000)
+        assert FAKE["calls"] == 0 and len(verdicts) == 2        # 비싼 호출은 한 번도 없었다
+        assert pg3.locator("#plist .msg.err:has-text('장부')").count() == 2
+        assert pg3.locator("#plist button.force").count() == 2
+        pg3.locator("#plist button.force").first.click()
+        pg3.wait_for_selector("#status:has-text('끝났')", timeout=15000)
+        assert FAKE["calls"] == 1                                   # 누른 사진은 검사 없이 읽었다
+        # 안 누른 사진은 같이 다시 시도되지만 검사에서 또 걸러진다
+        assert pg3.locator("#plist .chip.done").count() == 1 and pg3.locator("#plist button.force").count() == 1
+        print("사전 검사 확인: 걸러짐 → 그래도 읽기")
+        os.environ["PRECHECK"] = "off"
         b.close()
 finally:
     server.should_exit = True
