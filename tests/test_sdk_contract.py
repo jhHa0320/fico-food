@@ -166,3 +166,22 @@ def test_sonnet_rejects_forced_tool_choice_is_not_sent(monkeypatch):
         return httpx.Response(200, json=message_json())
     use_transport(monkeypatch, handler)
     assert extract.call_model("image/png", "QUJD")["rows"] == ROWS
+
+
+META = {"title": "거 래 처 원 장", "header_lines": ["거래처: (가상)샘플상사", "기간: 2026-01-01 ~ 2026-01-31"],
+        "columns": [{"label": "일자", "key": "date"}, {"label": "적요", "key": "desc"}, {"label": "합계금액", "key": "txn"}],
+        "footer_rows": [["합 계", None, 138600]]}
+
+
+def test_layout_meta_round_trip(monkeypatch, png_bytes):
+    m = message_json()
+    m["content"][0]["input"].update(META)
+    use_transport(monkeypatch, lambda r: httpx.Response(200, json=m))
+    out = extract.extract_rows(png_bytes)
+    assert out["meta"] == META and out["rows"][0]["txn"] == 138600
+
+
+def test_text_fallback_keeps_meta(monkeypatch):
+    text = json.dumps(dict(META, rows=ROWS), ensure_ascii=False)
+    use_transport(monkeypatch, lambda r: httpx.Response(200, json=text_message(text)))
+    assert extract.call_model("image/png", "QUJD")["meta"]["title"] == "거 래 처 원 장"

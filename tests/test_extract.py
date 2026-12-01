@@ -87,4 +87,35 @@ def test_call_model_no_tool_block(monkeypatch):
 
 def test_tool_schema_has_all_keys():
     props = extract.TOOL["input_schema"]["properties"]["rows"]["items"]["properties"]
-    assert list(props) == extract.ROW_KEYS
+    assert list(props) == extract.ROW_KEYS + ["extra"]
+    top = extract.TOOL["input_schema"]
+    assert set(top["required"]) == {"rows", "title", "header_lines", "columns", "footer_rows"}
+
+
+def test_prompt_asks_for_layout_as_printed():
+    for word in ("title", "header_lines", "columns", "footer_rows", "보이는 그대로"):
+        assert word in extract.PROMPT
+
+
+def test_normalize_meta_cleans_and_aligns():
+    m = extract.normalize_meta({
+        "title": "  거 래 처 원 장 ",
+        "header_lines": ["거래처: 샘플상사", "", None, 123, "x" * 500],
+        "columns": [{"label": "일자", "key": "date"}, {"label": "적요", "key": "desc"},
+                    {"label": "비고", "key": "bogus"}, {"label": "날짜2", "key": "date"}, "bad"],
+        "footer_rows": [["합 계", None, None, 1000, "extra"], [None, None], "bad"],
+    })
+    assert m["title"] == "거 래 처 원 장"
+    assert m["header_lines"][0] == "거래처: 샘플상사" and len(m["header_lines"]) == 2 and len(m["header_lines"][1]) == 300
+    assert [c["key"] for c in m["columns"]] == ["date", "desc", None, None]  # 모르는 키·중복 키는 null
+    assert m["footer_rows"] == [["합 계", None, None, 1000]]  # 열 개수에 맞추고, 빈 줄은 버림
+
+
+def test_normalize_meta_handles_garbage():
+    assert extract.normalize_meta(None) == {"title": None, "header_lines": [], "columns": [], "footer_rows": []}
+    assert extract.normalize_meta({"title": 5, "columns": "x", "footer_rows": {"a": 1}})["columns"] == []
+
+
+def test_normalize_rows_keeps_extra():
+    rows = extract.normalize_rows([{"desc": "a", "extra": {" 비고 ": "메모", "": 1, "창고": 3}}, {"desc": "b", "extra": {}}])
+    assert rows[0]["extra"] == {"비고": "메모", "창고": 3} and "extra" not in rows[1]

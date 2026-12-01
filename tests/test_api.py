@@ -25,6 +25,7 @@ def test_success_normalizes_numbers(client, png_bytes, fake_model):
     assert row["paid"] is None and body["usage"]["output_tokens"] == 200
     assert r.headers["cache-control"] == "no-store"
     assert len(fake_model) == 1
+    assert body["meta"] == {"title": None, "header_lines": [], "columns": [], "footer_rows": []}  # 모델이 안 주면 빈 값
 
 
 def test_wrong_code_401_and_model_not_called(client, png_bytes, fake_model):

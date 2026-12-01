@@ -10,7 +10,7 @@ function buildXlsx(rows, opts) {
   var TEXT_COLS = { gubun: 1, account: 1, desc: 1, note: 1 };
   var OPTIONAL = { qty: 1, price: 1, amount: 1, tax: 1, note: 1 };
   // cellXfs indices (see styles.xml below)
-  var XF = { title: 1, header: 2, text: 3, date: 4, qty: 5, price: 6, num: 7 };
+  var XF = { title: 1, header: 2, text: 3, date: 4, qty: 5, price: 6, num: 7, titleC: 8, textB: 9, numB: 10 };
 
   // ---------- helpers ----------
   function isNil(v) { return v === null || v === undefined; }
@@ -73,72 +73,135 @@ function buildXlsx(rows, opts) {
   }
 
   // ---------- columns ----------
-  var wanted = (opts.columns && opts.columns.length) ? opts.columns : ALL_COLS;
-  var cols = [];
-  for (var i = 0; i < wanted.length; i++) {
-    var k = wanted[i];
-    if (!LABELS.hasOwnProperty(k) || cols.indexOf(k) >= 0) continue;
-    if (OPTIONAL[k]) {
-      var any = false;
-      for (var r = 0; r < rows.length; r++) { if (rows[r] && hasValue(rows[r][k])) { any = true; break; } }
-      if (!any) continue;
+  // columnSpec: [{label, key}] 사진에 인쇄된 열 이름과 순서. key 가 없으면 row.extra[label] 값을 쓴다.
+  // 없으면 예전 방식(opts.columns 또는 기본 열, 빈 선택 열은 뺌). 검산(note) 열은 넣지 않는다.
+  var spec = [];
+  if (opts.columnSpec && opts.columnSpec.length) {
+    for (var i = 0; i < opts.columnSpec.length; i++) {
+      var cs = opts.columnSpec[i] || {};
+      var ck = (cs.key && LABELS.hasOwnProperty(cs.key) && cs.key !== 'note') ? cs.key : null;
+      var cl = hasValue(cs.label) ? String(cs.label) : (ck ? LABELS[ck] : '');
+      spec.push({ key: ck, label: cl });
     }
-    cols.push(k);
+  } else {
+    var wanted = (opts.columns && opts.columns.length) ? opts.columns : ALL_COLS;
+    for (i = 0; i < wanted.length; i++) {
+      var k = wanted[i];
+      if (!LABELS.hasOwnProperty(k) || k === 'note') continue;
+      var dup = false;
+      for (var d = 0; d < spec.length; d++) if (spec[d].key === k) dup = true;
+      if (dup) continue;
+      if (OPTIONAL[k]) {
+        var any = false;
+        for (var r = 0; r < rows.length; r++) { if (rows[r] && !rows[r]._raw && hasValue(rows[r][k])) { any = true; break; } }
+        if (!any) continue;
+      }
+      spec.push({ key: k, label: LABELS[k] });
+    }
+    if (!spec.length) {
+      var dflt = ['date', 'gubun', 'account', 'desc', 'txn', 'paid', 'balance'];
+      for (i = 0; i < dflt.length; i++) spec.push({ key: dflt[i], label: LABELS[dflt[i]] });
+    }
   }
-  if (!cols.length) cols = ['date', 'gubun', 'account', 'desc', 'txn', 'paid', 'balance'];
+  var ncol = spec.length;
 
   var sheetName = sanitizeSheetName(opts.sheetName === undefined ? '거래원장' : opts.sheetName);
+
+  // 숫자처럼 보이는 글자("1,234,000", "-87,450원")는 숫자로
+  function asNumber(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    if (typeof v !== 'string') return null;
+    var t = v.replace(/[,\s원]/g, '');
+    if (!/^-?\d+(\.\d+)?$/.test(t)) return null;
+    var n = Number(t);
+    return isFinite(n) ? n : null;
+  }
+  function numStyle(key) { return key === 'qty' ? XF.qty : key === 'price' ? XF.price : XF.num; }
+  function valueCell(ref, key, v, textStyle) {
+    if (isNil(v) || v === '') return '';
+    if (key === 'date') {
+      var ser = dateSerial(v);
+      return ser !== null ? numCell(ref, ser, XF.date) : strCell(ref, v, textStyle);
+    }
+    if (key && TEXT_COLS[key]) return strCell(ref, v, textStyle);
+    if (typeof v === 'string' && v.trim() === '') return '';
+    var n = asNumber(v);
+    if (n === null) return strCell(ref, v, textStyle);
+    return numCell(ref, n, numStyle(key));
+  }
+
+  // ---------- 행 배치 ----------
+  // 예전 방식(머리 줄·열 지정 없음): 1행 제목, 2행 기간, 4행 열 이름, 5행부터 데이터
+  // 사진 방식: 제목(있으면) → 머리 줄들 → 빈 줄 → 열 이름 → 데이터(사진마다 그 뒤에 합계 줄)
+  var headerLines = (opts.headerLines || []).filter(function (x) { return hasValue(x); });
+  var legacy = !(opts.columnSpec && opts.columnSpec.length) && !opts.headerLines;
+  var lines = [];   // [rowNumber, xml]
+  var merges = [];
+  var rn = 1;
+  if (legacy) {
+    if (hasValue(opts.title)) lines.push([1, strCell('A1', opts.title, XF.title)]);
+    if (hasValue(opts.period)) lines.push([2, strCell('A2', opts.period, 0)]);
+    rn = 4;
+  } else {
+    if (hasValue(opts.title)) {
+      lines.push([rn, strCell('A' + rn, opts.title, XF.titleC)]);
+      if (ncol > 1) merges.push('A' + rn + ':' + colLetter(ncol - 1) + rn);
+      rn++;
+    }
+    for (i = 0; i < headerLines.length; i++) { lines.push([rn, strCell('A' + rn, headerLines[i], 0)]); rn++; }
+    if (rn > 1) rn++;  // 표 위 빈 줄
+  }
+  var headerRow = rn;
+  var hdr = '';
+  for (i = 0; i < ncol; i++) hdr += strCell(colLetter(i) + headerRow, spec[i].label, XF.header);
+  lines.push([headerRow, hdr]);
+  rn = headerRow + 1;
+
+  for (r = 0; r < rows.length; r++) {
+    var row = rows[r] || {};
+    var cells = '';
+    if (row._raw) {
+      // 사진 아래쪽 합계 줄 등: 칸 그대로
+      for (i = 0; i < ncol && i < row._raw.length; i++) {
+        var rv = row._raw[i];
+        if (isNil(rv) || rv === '') continue;
+        var rnum = asNumber(rv);
+        cells += rnum === null ? strCell(colLetter(i) + rn, rv, XF.textB) : numCell(colLetter(i) + rn, rnum, XF.numB);
+      }
+    } else {
+      for (i = 0; i < ncol; i++) {
+        var key = spec[i].key;
+        var v = key ? row[key] : (row.extra ? row.extra[spec[i].label] : null);
+        cells += valueCell(colLetter(i) + rn, key, v, XF.text);
+      }
+    }
+    if (cells) lines.push([rn, cells]);
+    rn++;
+  }
+  var lastRow = Math.max(headerRow, rn - 1);
 
   // ---------- sheet xml ----------
   var out = [];
   out.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n');
   out.push('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">');
-  var lastRow = 4 + rows.length;
-  out.push('<dimension ref="A1:' + colLetter(cols.length - 1) + lastRow + '"/>');
-  out.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A5" sqref="A5"/></sheetView></sheetViews>');
+  out.push('<dimension ref="A1:' + colLetter(ncol - 1) + lastRow + '"/>');
+  var top = 'A' + (headerRow + 1);
+  out.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="' + headerRow + '" topLeftCell="' + top + '" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="' + top + '" sqref="' + top + '"/></sheetView></sheetViews>');
   out.push('<sheetFormatPr defaultRowHeight="13.5"/>');
   out.push('<cols>');
-  for (i = 0; i < cols.length; i++) {
-    out.push('<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + WIDTHS[cols[i]] + '" customWidth="1"/>');
+  for (i = 0; i < ncol; i++) {
+    var w = spec[i].key ? WIDTHS[spec[i].key] : Math.max(10, Math.min(30, String(spec[i].label).length * 2 + 4));
+    out.push('<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>');
   }
   out.push('</cols>');
   out.push('<sheetData>');
-  if (hasValue(opts.title)) {
-    out.push('<row r="1">' + strCell('A1', opts.title, XF.title) + '</row>');
-  }
-  if (hasValue(opts.period)) {
-    out.push('<row r="2">' + strCell('A2', opts.period, 0) + '</row>');
-  }
-  var hdr = '<row r="4">';
-  for (i = 0; i < cols.length; i++) hdr += strCell(colLetter(i) + '4', LABELS[cols[i]], XF.header);
-  out.push(hdr + '</row>');
-
-  for (r = 0; r < rows.length; r++) {
-    var row = rows[r] || {};
-    var rn = 5 + r;
-    var cells = '';
-    for (i = 0; i < cols.length; i++) {
-      var key = cols[i], v = row[key], ref = colLetter(i) + rn;
-      if (isNil(v) || v === '') continue;
-      if (key === 'date') {
-        var ser = dateSerial(v);
-        if (ser !== null) cells += numCell(ref, ser, XF.date);
-        else cells += strCell(ref, v, XF.text);
-      } else if (TEXT_COLS[key]) {
-        cells += strCell(ref, v, XF.text);
-      } else {
-        var n = typeof v === 'number' ? v : Number(v);
-        if (typeof v === 'string' && v.trim() === '') continue;
-        if (!isFinite(n)) {
-          if (typeof v === 'string') cells += strCell(ref, v, XF.text);
-          continue;
-        }
-        cells += numCell(ref, n, key === 'qty' ? XF.qty : key === 'price' ? XF.price : XF.num);
-      }
-    }
-    if (cells) out.push('<row r="' + rn + '">' + cells + '</row>');
-  }
+  for (i = 0; i < lines.length; i++) out.push('<row r="' + lines[i][0] + '">' + lines[i][1] + '</row>');
   out.push('</sheetData>');
+  if (merges.length) {
+    out.push('<mergeCells count="' + merges.length + '">');
+    for (i = 0; i < merges.length; i++) out.push('<mergeCell ref="' + merges[i] + '"/>');
+    out.push('</mergeCells>');
+  }
   out.push('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>');
   out.push('</worksheet>');
   var sheetXml = out.join('');
@@ -180,17 +243,18 @@ function buildXlsx(rows, opts) {
     '<font><b/><sz val="10"/><name val="Arial"/><family val="2"/></font>' +
     '<font><b/><sz val="12"/><name val="Arial"/><family val="2"/></font>' +
     '</fonts>' +
-    '<fills count="3">' +
+    '<fills count="4">' +
     '<fill><patternFill patternType="none"/></fill>' +
     '<fill><patternFill patternType="gray125"/></fill>' +
     '<fill><patternFill patternType="solid"><fgColor rgb="FFD9D9D9"/><bgColor indexed="64"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/><bgColor indexed="64"/></patternFill></fill>' +
     '</fills>' +
     '<borders count="2">' +
     '<border><left/><right/><top/><bottom/><diagonal/></border>' +
     '<border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border>' +
     '</borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="8">' +
+    '<cellXfs count="11">' +
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
     '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
@@ -199,6 +263,9 @@ function buildXlsx(rows, opts) {
     '<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>' +
     '<xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>' +
     '<xf numFmtId="167" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>' +
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+    '<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>' +
+    '<xf numFmtId="167" fontId="1" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>' +
     '</cellXfs>' +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     '</styleSheet>';

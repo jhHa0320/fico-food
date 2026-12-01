@@ -61,15 +61,23 @@ MSG_BUSY = "Claude 서버가 잠시 바쁘거나 연결이 불안정합니다. 1
 
 
 PROMPT = "\n".join([
-    "첨부한 이미지는 인쇄된 한국어 장부(거래 원장)의 한 쪽입니다. 표의 모든 행을 위에서 아래로 빠짐없이 옮겨 적고 save_rows 도구로 제출하세요.",
+    "첨부한 이미지는 인쇄된 한국어 장부(거래 원장)의 한 쪽입니다. 이 쪽을 엑셀로 그대로 옮길 수 있도록 읽어서 save_rows 도구로 제출하세요.",
+    "제출할 것:",
+    "- title: 표 위에 인쇄된 장부 제목을 보이는 그대로 (띄어쓰기 포함, 예: '거 래 처 원 장'). 없으면 null.",
+    "- header_lines: 제목과 표 사이(또는 표 위)에 인쇄된 글줄을 위에서 아래 순서로 한 줄씩 보이는 그대로 (거래처명, 기간, 사업자번호, 주소, 전화 등). 쪽 번호는 넣지 않습니다.",
+    "- columns: 표 머리에 인쇄된 열 이름을 왼쪽부터 순서대로, label 은 보이는 그대로 쓰고 key 는 아래 행 키 중 같은 뜻인 것(없으면 null).",
+    "- rows: 표의 모든 거래 행을 위에서 아래로 빠짐없이.",
+    "- footer_rows: 표 아래쪽(또는 표 끝)에 인쇄된 합계·월계·누계 같은 줄을 한 줄에 하나씩, 각 줄은 columns 와 같은 개수의 칸으로 맞춰 (빈 칸은 null). 쪽 번호는 넣지 않습니다. 없으면 빈 목록.",
     "각 행의 키: date (날짜 YYYY-MM-DD 또는 null), gubun (구분: 출고/입금/반입 등 또는 null), account (계정과목 또는 null),",
     "desc (적요), qty (수량), price (단가), amount (금액), tax (세액), txn (거래금액), paid (결제액), balance (잔액).",
+    "어느 키에도 맞지 않는 열이 있으면 그 행의 extra 에 {열 이름(label 과 같게): 값} 으로 넣습니다.",
     "규칙:",
     "1) 숫자는 쉼표 없는 숫자로 쓰고 음수는 음수로 씁니다. 비어 있는 칸과 표에 없는 열(예: 수량·단가·금액·세액이 없는 요약 장부)은 null입니다.",
     "2) 한 거래가 여러 줄이면 첫 줄에만 date, gubun, account, txn(또는 paid), balance가 있습니다. 이어지는 줄은 그 값들을 null로 둡니다.",
     "3) 쪽이 시작될 때 날짜 없이 이어지는 줄이 있으면 그대로 날짜 null로 옮깁니다.",
     "4) desc는 이미지에 보이는 글자를 한 글자씩 그대로 옮기고 추측하거나 고치지 마세요. 두 줄로 나뉜 적요는 한 줄로 이어 붙입니다.",
-    "5) 장부 제목, 보고 기간, 쪽 번호, 맨 아래 합계 표는 제외하고 거래 행만 옮깁니다.",
+    "5) rows 에는 거래 행만 넣고, 제목·머리 글줄·합계 줄은 위의 title, header_lines, footer_rows 에 넣습니다.",
+    "6) 모든 글자와 숫자는 이미지에 보이는 그대로 옮기고, 계산해서 채우거나 고치지 마세요.",
     "결과는 반드시 save_rows 도구를 한 번 호출해서 제출하고, 그 밖의 설명 글은 쓰지 마세요.",
 ])
 
@@ -93,12 +101,24 @@ TOOL = {
                         "desc": _nullable("string"), "qty": _nullable("number"), "price": _nullable("number"),
                         "amount": _nullable("number"), "tax": _nullable("number"), "txn": _nullable("number"),
                         "paid": _nullable("number"), "balance": _nullable("number"),
+                        "extra": {"type": "object", "additionalProperties": {"type": ["string", "number", "null"]}},
                     },
                     "required": ROW_KEYS,
                 },
-            }
+            },
+            "title": _nullable("string"),
+            "header_lines": {"type": "array", "items": {"type": "string"}},
+            "columns": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"label": {"type": "string"}, "key": {"enum": ROW_KEYS + [None]}},
+                    "required": ["label", "key"],
+                },
+            },
+            "footer_rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}},
         },
-        "required": ["rows"],
+        "required": ["rows", "title", "header_lines", "columns", "footer_rows"],
     },
 }
 
@@ -160,8 +180,63 @@ def normalize_rows(raw) -> list[dict]:
             else:
                 s = None if v is None else str(v).strip()
                 row[k] = s or None
+        extra = r.get("extra")
+        if isinstance(extra, dict) and extra:
+            clean = {}
+            for lk, lv in list(extra.items())[:META_LIMITS["columns"]]:
+                label = str(lk).strip()[:META_LIMITS["label"]]
+                if label:
+                    clean[label] = _clean_cell(lv)
+            if clean:
+                row["extra"] = clean
         out.append(row)
     return out
+
+
+META_LIMITS = {"text": 300, "lines": 20, "columns": 30, "footer": 20, "label": 60}
+
+
+def _clean_text(v, limit):
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return v if v == v and abs(v) != float("inf") else None
+    s = str(v).strip()
+    return s[:limit] or None
+
+
+def _clean_cell(v):
+    """합계 줄·extra 칸: 숫자는 숫자로, 글자는 글자로 (모양을 바꾸지 않는다)."""
+    return _clean_text(v, META_LIMITS["text"])
+
+
+def normalize_meta(raw) -> dict:
+    """제목·머리 글줄·열 이름·합계 줄을 정리한다. 형식이 이상하면 비운다 (화면은 기본 열로 보여 준다)."""
+    raw = raw if isinstance(raw, dict) else {}
+    title = _clean_text(raw.get("title"), 200)
+    title = title if isinstance(title, str) else None
+    lines = [x for x in (_clean_text(v, META_LIMITS["text"]) for v in (raw.get("header_lines") or [])
+                         if isinstance(raw.get("header_lines"), list)) if isinstance(x, str)][:META_LIMITS["lines"]]
+    cols, seen = [], set()
+    for c in (raw.get("columns") if isinstance(raw.get("columns"), list) else [])[:META_LIMITS["columns"]]:
+        if not isinstance(c, dict):
+            continue
+        label = _clean_text(c.get("label"), META_LIMITS["label"])
+        label = str(label) if label is not None else ""
+        key = c.get("key") if c.get("key") in ROW_KEYS and c.get("key") not in seen else None
+        if key:
+            seen.add(key)
+        cols.append({"label": label, "key": key})
+    footer = []
+    for r in (raw.get("footer_rows") if isinstance(raw.get("footer_rows"), list) else [])[:META_LIMITS["footer"]]:
+        if not isinstance(r, list):
+            continue
+        cells = [_clean_cell(v) for v in r]
+        if cols:  # 열 개수에 맞춘다
+            cells = (cells + [None] * len(cols))[:len(cols)]
+        if any(v is not None for v in cells):
+            footer.append(cells)
+    return {"title": title, "header_lines": lines, "columns": cols, "footer_rows": footer}
 
 
 _client = None
@@ -218,20 +293,24 @@ def call_model(media_type: str, image_b64: str) -> dict:
                            ref=ref, billed=True)
     for block in resp.content:
         if getattr(block, "type", "") == "tool_use" and block.name == "save_rows":
-            rows = (block.input or {}).get("rows")
+            inp = block.input or {}
+            rows = inp.get("rows")
             if isinstance(rows, list):
                 usage = getattr(resp, "usage", None)
                 return {
                     "rows": rows,
+                    "meta": {k: inp.get(k) for k in ("title", "header_lines", "columns", "footer_rows")},
                     "usage": {"input_tokens": getattr(usage, "input_tokens", 0), "output_tokens": getattr(usage, "output_tokens", 0)},
                     "model": model,
                 }
     usage = getattr(resp, "usage", None)
-    rows = _rows_from_text(resp.content)
-    if rows is not None:
+    found = _rows_from_text(resp.content)
+    if found is not None:
+        rows, meta = found
         log.info("model_text_fallback model=%s rows=%s", safe_log(model, 60), len(rows))
         return {
             "rows": rows,
+            "meta": meta,
             "usage": {"input_tokens": getattr(usage, "input_tokens", 0), "output_tokens": getattr(usage, "output_tokens", 0)},
             "model": model,
         }
@@ -241,8 +320,8 @@ def call_model(media_type: str, image_b64: str) -> dict:
     raise ExtractError(502, f"표를 읽지 못했습니다. 다시 시도해 주세요. (오류 번호 {ref})", ref=ref, billed=True)
 
 
-def _rows_from_text(content) -> list | None:
-    """도구 대신 글로 답한 경우: 글 안의 JSON({"rows": [...]} 또는 [...])을 찾아 읽는다. 못 찾으면 None."""
+def _rows_from_text(content):
+    """도구 대신 글로 답한 경우: 글 안의 JSON({"rows": [...]} 또는 [...])을 찾아 (rows, meta) 로 돌려준다. 못 찾으면 None."""
     text = "".join(getattr(b, "text", "") or "" for b in content or [] if getattr(b, "type", "") == "text")
     if not text.strip():
         return None
@@ -255,9 +334,9 @@ def _rows_from_text(content) -> list | None:
         except ValueError:
             continue
         if isinstance(obj, dict) and isinstance(obj.get("rows"), list):
-            return obj["rows"]
+            return obj["rows"], {k: obj.get(k) for k in ("title", "header_lines", "columns", "footer_rows")}
         if isinstance(obj, list) and obj and all(isinstance(x, dict) for x in obj):
-            return obj
+            return obj, {}
     return None
 
 
@@ -288,4 +367,4 @@ def extract_rows(data: bytes) -> dict:
     rows = normalize_rows(result["rows"])
     if not rows:
         raise ExtractError(422, "이미지에서 표의 행을 찾지 못했습니다. 장부 표가 보이는 이미지인지 확인해 주세요.")
-    return {"rows": rows, "usage": result.get("usage", {}), "model": result.get("model")}
+    return {"rows": rows, "meta": normalize_meta(result.get("meta")), "usage": result.get("usage", {}), "model": result.get("model")}

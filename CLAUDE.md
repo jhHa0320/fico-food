@@ -7,6 +7,10 @@
 - `app/extract.py`: 이미지 준비(Pillow), Claude 호출(tool_use 로 JSON 강제), 결과 정리. **Anthropic 호출은 이 파일에만 둔다.**
 - `static/`: 의존성 없는 순수 JS. `index.html`(화면), `verify.js`(자동 검산), `xlsx.js`(엑셀 직접 생성, zip store 방식), `demo_*.json`(가상 샘플).
 - 행 스키마(전 구간 공통): `date, gubun, account, desc, qty, price, amount, tax, txn, paid, balance` (없으면 null).
+  - 행에 맞는 키가 없는 인쇄 열은 `extra: {열 이름: 값}`.
+- `/api/transcribe` 응답: `{rows, meta:{title, header_lines, columns:[{label,key}], footer_rows}, usage, model}`.
+  - 엑셀은 **사진과 같은 모양**으로 만든다: 사진의 제목, 머리 글줄, 인쇄된 열 이름과 순서, 합계 줄.
+  - 사용자가 정한 엑셀 이름은 **파일 이름에만** 쓰고 엑셀 내용에는 넣지 않는다. 엑셀에 검산 칸을 넣지 않는다(검산은 화면의 빨간 줄로만).
 
 ## 명령
 - 테스트: `pip install -r requirements-dev.txt && pytest` (node 가 있으면 검산·엑셀 테스트도 돈다)

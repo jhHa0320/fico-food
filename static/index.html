@@ -206,7 +206,14 @@ td.act button:hover{color:var(--ink);text-decoration:underline}
 .savebar{position:sticky;bottom:10px;z-index:5;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:14px;
   background:#fff;border:1px solid var(--line-strong);border-radius:12px;padding:12px 14px;box-shadow:0 6px 30px rgba(0,0,0,.10)}
 .savebar .fname{flex:1 1 200px;color:var(--muted);font-size:.92rem;min-width:0;overflow-wrap:anywhere}
-.savebar .fname{display:flex;align-items:center;gap:6px;font-weight:600}
+.savebar .fname{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-weight:600}
+.savebar .fname small{flex-basis:100%;font-weight:500;font-size:.85rem}
+/* 사진에서 읽은 장부 머리(제목·거래처·기간)와 합계 줄 */
+.ledgerhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;margin-top:10px;padding:10px 14px;border-radius:10px;background:var(--soft);color:var(--muted);font-size:.92rem}
+.ledgerhead strong{color:var(--ink);font-size:1.02rem;flex-basis:100%}
+tr.footrow td{background:#f2f2f2;color:var(--ink);font-weight:700;padding:9px 5px;border-bottom:1px solid var(--line-strong);white-space:nowrap}
+tr.footrow td.num{text-align:right;font-variant-numeric:tabular-nums}
+#tbl.onlybad tr.footrow{display:none}
 .savebar .fname input{font:inherit;font-weight:700;color:var(--ink);flex:1 1 160px;min-width:0;max-width:320px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:8px;min-height:44px}
 .savebar .msg{flex-basis:100%;margin:0}
 .savebar .again{flex-basis:100%}
@@ -358,10 +365,11 @@ footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-siz
       <div class="row" style="margin-top:10px" id="tools" hidden>
         <button id="breakit">오류 하나 넣어 보기</button>
       </div>
+      <div class="ledgerhead" id="ledgerhead" hidden aria-label="사진에서 읽은 장부 머리"></div>
       <div class="tablewrap" id="tablewrap"><table id="tbl"></table></div>
 
       <div class="savebar" id="savebar">
-        <label class="fname" id="fname">파일 이름 <input id="fnameinput" type="text" aria-label="엑셀 파일 이름"> <span>.xlsx</span></label>
+        <label class="fname" id="fname">저장할 파일 이름 <input id="fnameinput" type="text" aria-label="저장할 엑셀 파일 이름"> <span>.xlsx</span><small class="hint">파일 이름으로만 쓰이고 엑셀 안에는 들어가지 않습니다</small></label>
         <button id="save" class="primary" disabled>엑셀 파일로 저장</button>
         <button id="saveall" class="primary" hidden>엑셀 모두 저장</button>
         <button id="copy" disabled>표 복사</button>

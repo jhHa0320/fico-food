@@ -16,15 +16,27 @@ from app import extract, main
 
 DEMO = json.loads((ROOT / "static" / "demo_detail.json").read_text(encoding="utf-8"))
 FAKE = {"delay": 0.0}
+# 사진에서 읽은 장부 모양 (가상): 제목, 머리 줄, 인쇄된 열 이름, 아래쪽 합계 줄
+LABELS = ["일자", "구분", "계정", "적요", "수량", "단가", "공급가액", "부가세", "합계금액", "결제금액", "잔액"]
+KEYS = ["date", "gubun", "account", "desc", "qty", "price", "amount", "tax", "txn", "paid", "balance"]
+tot = lambda k: sum(r[k] or 0 for r in DEMO)
+META = {
+    "title": "거 래 처 원 장 (가상)",
+    "header_lines": ["거래처: (가상)샘플상사", "기간: 2026-01-01 ~ 2026-01-31"],
+    "columns": [{"label": l, "key": k} for l, k in zip(LABELS, KEYS)],
+    "footer_rows": [["합 계", None, None, None, None, None, f"{tot('amount'):,.0f}", tot("tax"), tot("txn"), tot("paid"),
+                     DEMO[-1]["balance"]]],
+}
 
 
 def fake_model(media, b64):
     if FAKE["delay"]:
         time.sleep(FAKE["delay"])
-    return {"rows": DEMO, "usage": {"input_tokens": 1, "output_tokens": 1}, "model": "fake"}
+    return {"rows": DEMO, "meta": META, "usage": {"input_tokens": 1, "output_tokens": 1}, "model": "fake"}
 
 
 extract.call_model = fake_model
+# 가짜 모델이 meta 를 주면 서버(extract.normalize_meta)가 정리해서 화면으로 넘긴다
 
 server = uvicorn.Server(uvicorn.Config(main.app, host="127.0.0.1", port=8799, log_level="warning"))
 threading.Thread(target=server.run, daemon=True).start()
@@ -102,6 +114,10 @@ try:
         print("타일:", pg.inner_text("#tiles").replace("\n", " | "))
         assert pg.locator("#tbl tbody tr.data").count() == len(DEMO)
         assert pg.locator("#rempty").is_hidden()
+        assert META["title"] in pg.inner_text("#ledgerhead") and "거래처: (가상)샘플상사" in pg.inner_text("#ledgerhead")
+        heads = [t.strip() for t in pg.locator("#tbl thead th").all_inner_texts()]
+        assert heads[1:12] == LABELS, heads   # 사진에 인쇄된 열 이름·순서
+        assert pg.locator("#tbl tr.footrow").count() == 1 and "합 계" in pg.inner_text("#tbl tr.footrow")
         # 3) 수정 -> 검산 반응
         inp = pg.locator("#tbl tbody tr.data").nth(1).locator("input").nth(6)  # 금액 칸
         assert pg.locator("#verdict.ok").is_visible()
@@ -170,9 +186,10 @@ try:
         for d in downloads:
             path = TMP / d.suggested_filename; d.save_as(path)
             ws = openpyxl.load_workbook(path).active
-            want = len(DEMO) * (3 if d.suggested_filename == "장부1.xlsx" else 1)
-            assert ws.max_row == 4 + want, (d.suggested_filename, ws.max_row, want)
-            assert ws["A1"].value == d.suggested_filename[:-5]
+            n = 3 if d.suggested_filename == "장부1.xlsx" else 1
+            want = (len(DEMO) + 1) * n        # 사진마다 데이터 줄 + 합계 줄 1개
+            assert ws.max_row == 5 + want, (d.suggested_filename, ws.max_row, want)
+            assert ws["A1"].value == META["title"]   # 엑셀 안 제목은 사진의 제목 (파일 이름이 아님)
         print("엑셀 나누기 확인:", names)
         # 9) 중지
         pg.click("#reset")
@@ -202,7 +219,16 @@ try:
 finally:
     server.should_exit = True
 ws = openpyxl.load_workbook(out).active
-assert ws["A1"].value == "e2e 장부" and ws.max_row == 4 + len(DEMO), (ws["A1"].value, ws.max_row)
-assert "검산" not in [c.value for c in ws[4]], [c.value for c in ws[4]]  # 엑셀에는 검산 칸을 넣지 않는다
+# 저장한 엑셀이 사진 모양 그대로인지: 제목 → 머리 줄 → 빈 줄 → 인쇄된 열 이름 → 데이터 → 합계 줄
+vals = lambda r: [c.value for c in ws[r]]
+assert ws["A1"].value == META["title"], ws["A1"].value          # 사용자가 정한 이름("e2e 장부")은 엑셀 안에 없다
+assert all(c.value != "e2e 장부" for row in ws.iter_rows() for c in row)
+assert ws["A2"].value == META["header_lines"][0] and ws["A3"].value == META["header_lines"][1] and ws["A4"].value is None
+assert vals(5) == LABELS, vals(5)
+assert ws["D6"].value == DEMO[0]["desc"] and ws["G6"].value == DEMO[0]["amount"]
+foot = 6 + len(DEMO)
+assert ws.cell(foot, 1).value == "합 계" and ws.cell(foot, 7).value == tot("amount"), vals(foot)   # "1,234" → 숫자
+assert ws.max_row == foot and ws.freeze_panes == "A6"
+assert all(c.value != "검산" for row in ws.iter_rows() for c in row)   # 엑셀에는 검산 칸을 넣지 않는다
 assert not errors, errors
 print("E2E OK: 줄", len(DEMO), "엑셀 저장·나누기·중지·처음부터 다시 확인")

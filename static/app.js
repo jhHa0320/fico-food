@@ -69,13 +69,42 @@ function toNum(v){
   return Number.isFinite(n)?n:null;
 }
 function toStr(v){ return (v===null||v===undefined||v==='')?null:String(v).trim(); }
+function cleanCell(v){
+  if (v===null || v===undefined) return null;
+  if (typeof v==='number') return Number.isFinite(v)?v:null;
+  if (typeof v==='string'){ const t=v.trim(); return t ? t.slice(0,500) : null; }
+  return null;
+}
 function normalizeRows(data){
   const arr = Array.isArray(data) ? data : (data && Array.isArray(data.rows) ? data.rows : []);
-  return arr.filter(r=>r && typeof r==='object').map(r=>({
-    date:toStr(r.date), gubun:toStr(r.gubun), account:toStr(r.account), desc:toStr(r.desc),
-    qty:toNum(r.qty), price:toNum(r.price), amount:toNum(r.amount), tax:toNum(r.tax),
-    txn:toNum(r.txn), paid:toNum(r.paid), balance:toNum(r.balance)
-  }));
+  return arr.filter(r=>r && typeof r==='object').map(r=>{
+    const row = {
+      date:toStr(r.date), gubun:toStr(r.gubun), account:toStr(r.account), desc:toStr(r.desc),
+      qty:toNum(r.qty), price:toNum(r.price), amount:toNum(r.amount), tax:toNum(r.tax),
+      txn:toNum(r.txn), paid:toNum(r.paid), balance:toNum(r.balance)
+    };
+    // 정해진 칸에 맞지 않는, 사진에 인쇄된 다른 열의 값 (열 이름 → 값)
+    if (r.extra && typeof r.extra==='object' && !Array.isArray(r.extra)){
+      const ex={}; let n=0;
+      for (const k of Object.keys(r.extra).slice(0,30)){ const v=cleanCell(r.extra[k]); if (v!==null){ ex[String(k).slice(0,80)]=v; n++; } }
+      if (n) row.extra=ex;
+    }
+    return row;
+  });
+}
+// 사진에서 읽은 장부 머리·열 이름·합계 줄. 없으면 null (예전 응답·예시 데이터)
+const KEYS = new Set(['date','gubun','account','desc','qty','price','amount','tax','txn','paid','balance']);
+function normalizeMeta(m){
+  if (!m || typeof m!=='object') return null;
+  const title = toStr(typeof m.title==='string' ? m.title : null);
+  const header_lines = Array.isArray(m.header_lines) ? m.header_lines.filter(x=>typeof x==='string' && x.trim()).map(x=>x.trim().slice(0,300)).slice(0,20) : [];
+  const columns = Array.isArray(m.columns) ? m.columns.filter(c=>c && typeof c==='object').map(c=>({
+    label: (typeof c.label==='string' && c.label.trim()) ? c.label.trim().slice(0,60) : '',
+    key: KEYS.has(c.key) ? c.key : null
+  })).filter(c=>c.label || c.key).slice(0,30) : [];
+  const footer_rows = Array.isArray(m.footer_rows) ? m.footer_rows.filter(Array.isArray).map(r=>r.slice(0,30).map(cleanCell)).filter(r=>r.some(v=>v!==null)).slice(0,20) : [];
+  if (!title && !header_lines.length && !columns.length && !footer_rows.length) return null;
+  return {title, header_lines, columns, footer_rows};
 }
 function fmt(k,v){
   if (v===null||v===undefined) return '';
@@ -326,6 +355,7 @@ async function convertAll(){
         throw err;
       }
       f.rows = normalizeRows(body && body.rows);
+      f.meta = normalizeMeta(body && body.meta);
       if (!f.rows.length){ f.status='error'; f.err='표에서 읽은 줄이 없습니다. 표가 잘 보이는 사진인지 확인해 주세요.'; }
       else { f.status='done'; doneNow++; }
       serverFails=0;
@@ -365,8 +395,36 @@ const COLDEFS = [
 ];
 function groupItems(g){
   const out=[]; if (!g) return out;
-  for (const f of g.files) f.rows.forEach((r,j)=>out.push({row:r,file:f,first:j===0}));
+  for (const f of g.files) f.rows.forEach((r,j)=>out.push({row:r,file:f,first:j===0,last:j===f.rows.length-1}));
   return out;
+}
+// 엑셀 하나의 장부 모양: 첫 사진에서 읽은 제목·머리 줄·열 이름을 쓴다 (사용자가 정한 이름은 파일 이름에만 쓴다)
+function groupMeta(g){
+  const f = g && g.files.find(x=>x.meta && x.rows.length);
+  return f ? f.meta : null;
+}
+// 화면·엑셀에 쓸 열: 사진에 인쇄된 열 순서와 이름. 없으면 기본 열
+function displayCols(g, rows){
+  const m = groupMeta(g);
+  if (m && m.columns.length){
+    const used=new Set();
+    return m.columns.map(c=>{
+      if (c.key && !used.has(c.key)){
+        used.add(c.key);
+        const d=COLDEFS.find(x=>x.k===c.key);
+        return Object.assign({}, d, {l: c.label || d.l, label: c.label || d.l});
+      }
+      return {k:'x:'+c.label, l:c.label, label:c.label, w:'6rem', extra:c.label};
+    });
+  }
+  return visibleCols(rows).map(c=>Object.assign({}, c, {label:c.l}));
+}
+function cellValue(row,c){ return c.extra ? (row.extra ? row.extra[c.extra] : null) : row[c.k]; }
+function cellText(row,c){
+  const v=cellValue(row,c);
+  if (v===null || v===undefined) return '';
+  if (c.extra) return typeof v==='number' ? v.toLocaleString('ko-KR') : String(v);
+  return fmt(c.k, v);
 }
 function curGroup(){ const gs=groups(); if (state.cur>=gs.length) state.cur=Math.max(0,gs.length-1); return gs[state.cur]; }
 let cellRefs=[];
@@ -389,20 +447,20 @@ function renderTable(){
   const tbl = $('#tbl'); tbl.textContent=''; cellRefs=[];
   $('#tablewrap').hidden = !rows.length;
   if (rows.length){
-    const cols = visibleCols(rows);
+    const cols = displayCols(g, rows);
     const thead = tbl.createTHead().insertRow();
     const th0=el('th',null,'번호'); thead.append(th0);
     cols.forEach(c=>{ const th=el('th',null,c.l); th.style.minWidth=c.w; thead.append(th); });
     thead.append(el('th'));
     const tb = tbl.createTBody();
-    items.forEach(({row,file,first},i)=>{
+    items.forEach(({row,file,first,last},i)=>{
       const tr = tb.insertRow(); tr.className='data'; const inputs={};
       if (first && i>0) tr.classList.add('pagebreak');  // 사진이 바뀌는 곳
       const no=tr.insertCell(); no.className='no'; no.textContent=String(i+1);
       cols.forEach(c=>{
         const td = tr.insertCell(); const inp=document.createElement('input');
-        inp.type='text'; inp.value=fmt(c.k,row[c.k]); inp.setAttribute('aria-label',c.l+' '+(i+1)+'번째 줄');
-        if (c.n) inp.className='num';
+        inp.type='text'; inp.value=cellText(row,c); inp.setAttribute('aria-label',c.l+' '+(i+1)+'번째 줄');
+        if (c.n || (c.extra && typeof cellValue(row,c)==='number')) inp.className='num';
         inp.addEventListener('focus',()=>markRow(i));
         inp.addEventListener('keydown',e=>{
           if (e.key!=='Enter' || e.isComposing) return;
@@ -410,7 +468,8 @@ function renderTable(){
           moveVert(i, c.k, e.shiftKey ? -1 : 1);
         });
         inp.addEventListener('change',()=>{
-          if (NUMK.has(c.k)){ const v=toNum(inp.value); row[c.k]=v; inp.value=fmt(c.k,v); }
+          if (c.extra){ const v=toStr(inp.value); row.extra=row.extra||{}; if (v===null) delete row.extra[c.extra]; else row.extra[c.extra]=v; inp.value=v||''; }
+          else if (NUMK.has(c.k)){ const v=toNum(inp.value); row[c.k]=v; inp.value=fmt(c.k,v); }
           else { row[c.k]=toStr(inp.value); inp.value=row[c.k]||''; }
           refreshChecks();
         });
@@ -423,10 +482,28 @@ function renderTable(){
       const nr = tb.insertRow(); nr.className='noterow'; nr.hidden=true;
       const note = nr.insertCell(); note.colSpan = cols.length+2;
       cellRefs.push({tr,inputs,note,nr,file,row});
+      // 사진 아래쪽에 인쇄된 합계 줄 등은 그 사진의 마지막 줄 뒤에 그대로 (고치지 않는 회색 줄)
+      if (last && file.meta && file.meta.footer_rows.length && cols.some(c=>c.label!==undefined)){
+        const m=groupMeta(g), same = m && file.meta.columns.length===cols.length;
+        if (same) file.meta.footer_rows.forEach(fr=>{
+          const t=tb.insertRow(); t.className='footrow'; t.insertCell().className='no';
+          cols.forEach((c,ci)=>{ const v=fr[ci]; const td=t.insertCell(); td.textContent = v===null||v===undefined ? '' : (typeof v==='number' ? v.toLocaleString('ko-KR') : String(v)); if (typeof v==='number' || /^-?[\d,]+(\.\d+)?$/.test(String(v||''))) td.className='num'; });
+          t.insertCell();
+        });
+      }
     });
   }
+  renderLedgerHead(g);
   curRow=-1;
   refreshChecks();
+}
+function renderLedgerHead(g){
+  const box=$('#ledgerhead'); box.textContent='';
+  const m=groupMeta(g);
+  box.hidden = !m || (!m.title && !m.header_lines.length);
+  if (box.hidden) return;
+  if (m.title) box.append(el('strong',null,m.title));
+  m.header_lines.forEach(t=>box.append(el('span',null,t)));
 }
 let curRow=-1;
 function markRow(i){
@@ -460,6 +537,7 @@ function refreshChecks(){
   const rows = groupItems(g).map(x=>x.row);
   if (!res.flagged) $('#onlybad').checked = false;
   const onlyBad = $('#onlybad').checked;
+  $('#tbl').classList.toggle('onlybad', onlyBad);
   cellRefs.forEach((ref,i)=>{
     const iss=res.issues[i]||[]; const bad=new Set(); iss.forEach(x=>(x.fields||[]).forEach(k=>bad.add(k)));
     ref.tr.classList.toggle('bad', iss.length>0);
@@ -551,10 +629,20 @@ function safeFileName(name){
   const s = String(name||'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').replace(/^[.\s]+|[.\s]+$/g,'').slice(0,80);
   return s || '장부';
 }
+// 엑셀에 넣을 행: 사진마다 데이터 줄, 그 뒤에 그 사진의 합계 줄(_raw). 검산 안내는 넣지 않는다.
 function exportRows(gi){
-  const g = groups()[gi]; const res = state.res[gi] || {issues:[]};
-  // 엑셀에는 장부 내용만 넣는다 (검산 안내는 화면에서만 보여 준다)
-  return groupItems(g).map(x=>Object.assign({}, x.row));
+  const g = groups()[gi]; const out=[];
+  const m = groupMeta(g), ncols = m ? m.columns.length : 0;
+  if (!g) return out;
+  for (const f of g.files){
+    f.rows.forEach(r=>out.push(Object.assign({}, r)));
+    if (f.rows.length && f.meta && ncols && f.meta.columns.length===ncols) f.meta.footer_rows.forEach(fr=>out.push({_raw:fr.slice()}));
+  }
+  return out;
+}
+function sheetNameFor(m){
+  const t = m && m.title ? m.title.replace(/\s+/g,'') : '';
+  return t || '거래원장';
 }
 function download(bytes, filename){
   const blob = new Blob([bytes], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
@@ -563,7 +651,13 @@ function download(bytes, filename){
   document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 5000);
 }
 function buildFor(g){
-  return buildXlsx(exportRows(g.i), {sheetName:'거래원장', title:g.name, period:null});
+  const m = groupMeta(g);
+  return buildXlsx(exportRows(g.i), {
+    sheetName: sheetNameFor(m),
+    title: m ? m.title : null,                      // 사진에 인쇄된 장부 제목 (사용자가 정한 이름이 아님)
+    headerLines: m ? m.header_lines : [],           // 사진의 거래처·기간 등 머리 줄
+    columnSpec: m && m.columns.length ? m.columns : null
+  });
 }
 function saveGroups(list){
   // 브라우저는 클릭과 함께 바로 시작한 다운로드만 막지 않으므로, 파일을 모두 먼저 만든 뒤 기다리지 않고 연달아 내려받는다
@@ -607,9 +701,10 @@ function renderSaveInfo(){
   $('#saveall').disabled = !ready.length;
 }
 async function copyTable(){
-  const m=$('#savemsg'); const rows=exportRows(state.cur); const cols=visibleCols(rows);
+  const m=$('#savemsg'); const g=curGroup(); const rows=exportRows(state.cur); const cols=displayCols(g, rows.filter(r=>!r._raw));
+  const clean=v=>v===null||v===undefined?'':String(v).replace(/[\t\r\n]+/g,' ');
   const head=cols.map(c=>c.l).join('\t');
-  const body=rows.map(r=>cols.map(c=>r[c.k]===null||r[c.k]===undefined?'':String(r[c.k]).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
+  const body=rows.map(r=> r._raw ? cols.map((c,ci)=>clean(r._raw[ci])).join('\t') : cols.map(c=>clean(cellValue(r,c))).join('\t')).join('\n');
   try{ await navigator.clipboard.writeText(head+'\n'+body); m.className='msg ok'; m.textContent='지금 보고 있는 표를 복사했습니다. 엑셀에서 붙여넣기(Ctrl+V) 하세요.'; }
   catch(e){ m.className='msg err'; m.textContent='복사하지 못했습니다. 이 화면에서는 클립보드를 쓸 수 없습니다.'; }
 }
