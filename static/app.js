@@ -1,12 +1,16 @@
 (function(){
 'use strict';
 /* 화면 구성
-   왼쪽: 접속 코드, 사진 추가, 사진 목록(순서 바꾸기·빼기·엑셀 나누기), 변환 시작/중지/처음부터 다시
+   왼쪽: 접속 코드, 만들 엑셀 파일 수(− N +), 엑셀마다 상자(이름, 사진 넣는 칸, 사진 목록), 변환 시작/중지/처음부터 다시
    오른쪽: 엑셀별 탭, 검산 결과, 고칠 수 있는 표, 저장
-   엑셀 나누기: 사진 사이에 자른 곳(cuts)을 두면 그 앞뒤가 서로 다른 엑셀 파일(시트 1개)이 된다.
-   검산(verifyRows)은 엑셀(묶음)마다 따로 해서 잔액이 다른 파일로 이어지지 않게 한다. */
+   엑셀 상자 하나 = 엑셀 파일 하나(시트 1개). 검산(verifyRows)은 엑셀마다 따로 해서 잔액이 다른 파일로 이어지지 않게 한다. */
 const $ = (s)=>document.querySelector(s);
-const state = { files:[], cuts:[], names:[], cur:0, res:[], ctl:null, busy:false, nextId:1 };
+const state = { books:[], active:0, cur:0, res:[], ctl:null, busy:false, nextId:1 };
+const newBook = (name)=>({id:state.nextId++, name:name||'', files:[]});
+state.books.push(newBook());
+// 모든 엑셀의 사진을 순서대로 이은 목록 (읽기 전용)
+Object.defineProperty(state, 'files', {get(){ return state.books.flatMap(b=>b.files); }});
+const MAX_BOOKS = 10;
 const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ERR_COPY = {
@@ -80,47 +84,37 @@ function fmt(k,v){
   return v.toLocaleString('ko-KR',{maximumFractionDigits:0});
 }
 
-// ---------- 엑셀 묶음 ----------
-function gname(i){ const n=(state.names[i]||'').trim(); return n || ('장부'+(i+1)); }
+// ---------- 엑셀 상자 ----------
+function gname(i){ const b=state.books[i]; const n=(b && b.name||'').trim(); return n || ('장부'+(i+1)); }
 function groups(){
-  const out=[]; let cur=null;
-  state.files.forEach((f,i)=>{
-    if (!cur || state.cuts.includes(i)){ cur={files:[], start:i}; out.push(cur); }
-    cur.files.push(f);
-  });
-  return out.map((g,i)=>Object.assign(g,{i, name:gname(i), rows:g.files.reduce((n,f)=>n+f.rows.length,0)}));
+  return state.books.map((b,i)=>({i, book:b, files:b.files, name:gname(i), rows:b.files.reduce((n,f)=>n+f.rows.length,0)}));
 }
-function groupOf(fileIndex){
-  let g=0; for (const k of state.cuts) if (k<=fileIndex) g++; return g;
-}
-function addCut(k){
-  if (state.cuts.includes(k)) return;
-  const g = groupOf(k-1);
-  state.cuts.push(k); state.cuts.sort((a,b)=>a-b);
-  state.names.splice(g+1, 0, undefined);
+function isDemo(){ return state.files.some(f=>f.demo); }
+function setBookCount(n){
+  if (state.busy) return;
+  n = Math.max(1, Math.min(MAX_BOOKS, n));
+  if (isDemo()) clearAll();
+  while (state.books.length<n) state.books.push(newBook());
+  while (state.books.length>n){ if (!removeBook(state.books.length-1)) return; }
   renderAll();
 }
-function removeCut(k){
-  const g = groupOf(k);  // 자른 곳 바로 뒤 묶음이 앞 묶음에 합쳐진다
-  state.cuts = state.cuts.filter(x=>x!==k);
-  state.names.splice(g, 1);
-  if (state.cur>=g) state.cur=Math.max(0,state.cur-1);
-  renderAll();
-}
-function fixCuts(){
-  const n=state.files.length;
-  state.cuts = Array.from(new Set(state.cuts)).filter(k=>k>0 && k<n).sort((a,b)=>a-b);
-  const ng = state.files.length ? state.cuts.length+1 : 0;
-  if (state.names.length>ng) state.names.length=ng;
-  if (state.cur>=Math.max(ng,1)) state.cur=Math.max(0,ng-1);
+function removeBook(i){
+  const b=state.books[i]; if (!b || state.books.length<2) return false;
+  if (b.files.length && !window.confirm('엑셀 '+(i+1)+'('+gname(i)+')에 넣은 사진 '+b.files.length+'장도 함께 빠집니다. 뺄까요?')) return false;
+  b.files.forEach(revoke);
+  state.books.splice(i,1);
+  if (state.active>=state.books.length) state.active=state.books.length-1;
+  if (state.cur>=state.books.length) state.cur=state.books.length-1;
+  return true;
 }
 
 // ---------- 사진 목록 ----------
 const sortByName = (a,b)=> a.name.localeCompare(b.name,'ko',{numeric:true});
 function revoke(f){ if (f && f.url){ try{ URL.revokeObjectURL(f.url); }catch(e){} } }
-function addFiles(list){
+function addFiles(list, bi){
   if (state.busy) return;
-  if (state.files.some(f=>f.demo)){ state.files=[]; state.cuts=[]; state.names=[]; state.cur=0; }
+  if (isDemo()) clearAll();
+  if (bi===undefined || !state.books[bi]) bi = Math.min(state.active, state.books.length-1);
   const batch=[];
   for (const f of Array.from(list)){
     if (!/^image\//.test(f.type)) continue;
@@ -129,76 +123,98 @@ function addFiles(list){
   }
   if (!batch.length){ setStatus('PNG, JPG 같은 사진 파일만 올릴 수 있습니다.'); return; }
   batch.sort(sortByName);
-  state.files.push(...batch);  // 새로 고른 사진은 목록 맨 뒤에 붙인다 (나눠 둔 엑셀은 그대로)
-  setStatus(batch.length+'장을 목록에 넣었습니다.');
+  state.books[bi].files.push(...batch);  // 새로 고른 사진은 그 엑셀 목록 맨 뒤에 붙인다
+  state.active = bi;
+  setStatus('엑셀 '+(bi+1)+'('+gname(bi)+')에 '+batch.length+'장을 넣었습니다.');
   renderAll();
 }
-function removeFile(i){
-  const f=state.files[i]; if (!f) return;
-  const g=groupOf(i), size=groups()[g].files.length;
-  revoke(f);
-  state.files.splice(i,1);
-  state.cuts = state.cuts.map(k=> k>i ? k-1 : k);
-  if (size===1){ state.names.splice(g,1); if (state.cur>=g && state.cur>0) state.cur--; }
-  fixCuts(); renderAll();
+function removeFile(bi,k){
+  const b=state.books[bi], f=b && b.files[k]; if (!f) return;
+  revoke(f); b.files.splice(k,1); renderAll();
 }
-function move(i,d){
-  const j=i+d; if (j<0 || j>=state.files.length) return;
-  [state.files[i],state.files[j]]=[state.files[j],state.files[i]];
+function move(bi,k,d){
+  const fs=state.books[bi].files, j=k+d;
+  if (j>=0 && j<fs.length){ [fs[k],fs[j]]=[fs[j],fs[k]]; renderAll(); return; }
+  // 맨 위/맨 아래에서 더 누르면 이웃 엑셀로 옮긴다
+  const nb = bi+d; if (nb<0 || nb>=state.books.length) return;
+  const [f]=fs.splice(k,1);
+  if (d<0) state.books[nb].files.push(f); else state.books[nb].files.unshift(f);
   renderAll();
+}
+function clearAll(){
+  state.files.forEach(revoke);
+  state.books=[newBook()]; state.active=0; state.cur=0; state.res=[];
 }
 function resetAll(){
   const hasWork = state.files.some(f=>!f.demo) || state.files.some(f=>f.rows.length);
   if (hasWork && !window.confirm('올린 사진과 변환 결과를 모두 지우고 처음부터 다시 할까요?')) return;
   if (state.ctl) state.ctl.abort();
-  state.files.forEach(revoke);
-  state.files=[]; state.cuts=[]; state.names=[]; state.cur=0; state.res=[];
+  clearAll();
   closeModal(); setStatus(''); $('#savemsg').textContent=''; $('#again').hidden=true; $('#again').textContent=''; $('#onlybad').checked=false;
   renderAll();
 }
 
-function renderFiles(){
-  const ul = $('#files'); ul.textContent='';
-  const gs = groups(), editable = !state.busy && !state.files.some(f=>f.demo);
-  $('#listempty').hidden = state.files.length>0;
-  $('#filecount').textContent = state.files.length ? ('모두 '+state.files.length+'장'+(gs.length>1?' · 엑셀 '+gs.length+'개':'')) : '';
-  $('#cuthint').hidden = !(editable && state.files.length>1 && gs.length===1);
-  gs.forEach(g=>{
-    const h = el('li','ghead');
-    h.append(el('b',null,'엑셀 '+(g.i+1)+' · '+g.files.length+'장'));
-    const name = el('input'); name.type='text'; name.value = state.names[g.i]||''; name.placeholder = '장부'+(g.i+1);
-    name.setAttribute('aria-label','엑셀 '+(g.i+1)+' 파일 이름');
-    name.addEventListener('input',()=>{ state.names[g.i]=name.value; renderTabs(); renderSaveInfo(); });
-    h.append(name);
-    if (g.i>0 && editable) h.append(btn('나누기 취소','엑셀 '+g.i+'과 합치기',()=>removeCut(g.start)));
-    ul.append(h);
-    g.files.forEach((f,k)=>{
-      const i = g.start+k;
-      if (k>0 && editable){
-        const c=el('li','cut'); c.append(btn('✂ 여기서 나누기', (i)+'번과 '+(i+1)+'번 사진 사이에서 엑셀 나누기', ()=>addCut(i))); ul.append(c);
-      }
-      ul.append(renderItem(f,i,editable));
-    });
+function renderBooks(){
+  const wrap=$('#books'); wrap.textContent='';
+  const editable = !state.busy && !isDemo(), n=state.books.length;
+  $('#bookcount').textContent=String(n);
+  $('#bookminus').disabled = !editable || n<=1;
+  $('#bookplus').disabled = !editable || n>=MAX_BOOKS;
+  const total=state.files.length;
+  $('#filecount').textContent = total ? ('사진 모두 '+total+'장') : '';
+  state.books.forEach((b,bi)=>{
+    const box=el('section','book'+(bi===state.active?' active':'')); box.dataset.book=String(bi);
+    box.setAttribute('aria-label','엑셀 '+(bi+1));
+    // 머리: 엑셀 번호, 파일 이름, 빼기
+    const head=el('div','bhead');
+    head.append(el('b',null,'엑셀 '+(bi+1)));
+    const name=el('input'); name.type='text'; name.value=b.name; name.placeholder='장부'+(bi+1);
+    name.setAttribute('aria-label','엑셀 '+(bi+1)+' 파일 이름');
+    name.addEventListener('input',()=>{ b.name=name.value; renderTabs(); renderSaveInfo(); });
+    head.append(name, el('span','bsize', b.files.length+'장'));
+    if (editable && n>1) head.append(btn('엑셀 빼기','엑셀 '+(bi+1)+' 빼기',()=>{ if (removeBook(bi)) renderAll(); },'bremove'));
+    box.append(head);
+    // 사진 넣는 칸 (누르거나 끌어다 놓기)
+    if (editable){
+      const drop=el('label','bdrop');
+      const inp=el('input','bfile'); inp.type='file'; inp.accept='image/png,image/jpeg,image/webp'; inp.multiple=true;
+      inp.setAttribute('aria-label','엑셀 '+(bi+1)+'에 사진 추가');
+      inp.addEventListener('change',e=>{ addFiles(e.target.files, bi); e.target.value=''; });
+      drop.append(inp, el('span','plus','＋'), el('strong',null,'사진 추가'), el('small',null,'누르거나 사진을 여기로 끌어다 놓으세요'));
+      ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{ e.preventDefault(); e.stopPropagation(); drop.classList.add('over'); }));
+      drop.addEventListener('dragleave',e=>{ if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
+      drop.addEventListener('drop',e=>{ e.preventDefault(); e.stopPropagation(); drop.classList.remove('over');
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files, bi); });
+      box.append(drop);
+    }
+    box.addEventListener('focusin',()=>{ if (state.active!==bi){ state.active=bi; document.querySelectorAll('.book').forEach(x=>x.classList.toggle('active', +x.dataset.book===bi)); } });
+    // 목록
+    const ul=el('ul','files');
+    b.files.forEach((f,k)=>ul.append(renderItem(f,bi,k,editable)));
+    if (!b.files.length && !editable) ul.append(el('li','hint','사진 없음'));
+    box.append(ul);
+    wrap.append(box);
   });
 }
-function renderItem(f,i,editable){
+function renderItem(f,bi,k,editable){
   const li = el('li','item'+(f.url?'':' nothumb'));
   if (f.url){
     const t = btn('', '원본 크게 보기: '+f.name, ()=>openModal(f,-1), 'thumb');
     const im = el('img'); im.src=f.url; im.alt=''; t.append(im); li.append(t);
   }
   const meta = el('div','meta');
-  meta.append(el('span','name',(i+1)+'. '+f.name));
+  meta.append(el('span','name',(k+1)+'. '+f.name));
   const chip = el('span','chip');
   chip.textContent = f.status==='working' ? ('읽는 중…'+(f.chars?' ('+f.chars+'초)':''))
     : ({idle:'대기',done:'완료 ('+f.rows.length+'줄)',error:'오류'}[f.status]);
   chip.classList.toggle('err', f.status==='error'); chip.classList.toggle('done', f.status==='done'); chip.classList.toggle('work', f.status==='working');
   meta.append(chip); li.append(meta); f._chip = chip;
   if (editable){
+    const nb=state.books.length, last=state.books[bi].files.length-1;
     const ctl = el('span','ctl');
-    const up = btn('↑','위로',()=>move(i,-1)); up.disabled = i===0;
-    const dn = btn('↓','아래로',()=>move(i,1)); dn.disabled = i===state.files.length-1;
-    const rm = btn('−','빼기: '+f.name,()=>removeFile(i),'minus');
+    const up = btn('↑', k===0 && bi>0 ? '엑셀 '+bi+'로 옮기기' : '위로', ()=>move(bi,k,-1)); up.disabled = k===0 && bi===0;
+    const dn = btn('↓', k===last && bi<nb-1 ? '엑셀 '+(bi+2)+'로 옮기기' : '아래로', ()=>move(bi,k,1)); dn.disabled = k===last && bi===nb-1;
+    const rm = btn('−','빼기: '+f.name,()=>removeFile(bi,k),'minus');
     ctl.append(up,dn,rm); li.append(ctl);
   }
   if (f.err) li.append(el('p','msg err',f.err));
@@ -217,11 +233,11 @@ async function convertAll(){
   const todo = state.files.filter(f=>!f.demo && f.status!=='done');
   if (!todo.length) return;
   state.busy=true; state.ctl=new AbortController();
-  updateButtons(); renderFiles();
+  updateButtons(); renderBooks();
   let fatal=false, doneNow=0, serverFails=0, stoppedEarly=false, cancelled=false;
   for (let n=0; n<todo.length; n++){
     const f = todo[n];
-    f.status='working'; f.err=''; f.chars=0; renderFiles();
+    f.status='working'; f.err=''; f.chars=0; renderBooks();
     setProgress(n/todo.length*100, true);
     setStatus((n+1)+'/'+todo.length+'번째 사진을 읽는 중입니다. 화면을 닫지 말고 기다려 주세요.');
     const t0 = Date.now();
@@ -253,7 +269,7 @@ async function convertAll(){
       }
     }finally{ clearInterval(timer); }
     if (!state.files.includes(f)) break;  // 처음부터 다시를 누른 경우
-    renderFiles(); renderResult();
+    renderBooks(); renderResult();
     if (fatal) break;
   }
   state.busy=false; state.ctl=null;
@@ -507,7 +523,7 @@ function renderSaveInfo(){
   const fn = $('#fname'); fn.textContent='';
   if (g){
     fn.append('파일 이름: '); fn.append(el('b',null,safeFileName(g.name)+'.xlsx'));
-    fn.append(gs.length>1 ? ' (이름은 왼쪽 목록에서 바꿀 수 있습니다)' : ' (이름은 왼쪽 「엑셀 1」 칸에서 바꿀 수 있습니다)');
+    fn.append(' (이름은 왼쪽 「엑셀 '+(g.i+1)+'」 칸에서 바꿀 수 있습니다)');
   }
   $('#save').textContent = gs.length>1 ? '이 엑셀만 저장' : '엑셀 파일로 저장';
   $('#save').classList.toggle('primary', gs.length<2);
@@ -528,9 +544,9 @@ async function loadDemo(url,label){
   if (state.busy) return;
   try{
     const r = await fetch(url); const data = normalizeRows(await r.json());
-    state.files.forEach(revoke);
-    state.files=[{id:state.nextId++, name:label, status:'done', rows:data, err:'', demo:true}];
-    state.cuts=[]; state.names=['예시 장부']; state.cur=0;
+    clearAll();
+    state.books[0].name='예시 장부';
+    state.books[0].files=[{id:state.nextId++, name:label, status:'done', rows:data, err:'', demo:true}];
     renderAll();
     setStatus('예시 데이터입니다. 칸을 고치거나 「오류 하나 넣어 보기」를 눌러 검산을 확인해 보세요.');
   }catch(e){ setStatus('예시를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.'); }
@@ -553,13 +569,15 @@ function updateButtons(){
   $('#reset').disabled = !state.files.length;
   const hasRows = groupItems(curGroup()).length>0;
   $('#save').disabled = !hasRows; $('#copy').disabled = !hasRows;
-  $('#addbtn').setAttribute('aria-disabled', String(state.busy));
-  $('#file').disabled = state.busy;
 }
-function renderAll(){ fixCuts(); renderFiles(); renderResult(); updateButtons(); }
+function renderAll(){
+  if (state.cur>=state.books.length) state.cur=Math.max(0,state.books.length-1);
+  if (state.active>=state.books.length) state.active=Math.max(0,state.books.length-1);
+  renderBooks(); renderResult(); updateButtons();
+}
 
-$('#file').addEventListener('change',e=>{ addFiles(e.target.files); e.target.value=''; });
-$('#addbtn').addEventListener('keydown',e=>{ if (e.key==='Enter' || e.key===' '){ e.preventDefault(); if (!state.busy) $('#file').click(); } });
+$('#bookminus').onclick=()=>setBookCount(state.books.length-1);
+$('#bookplus').onclick=()=>setBookCount(state.books.length+1);
 const left=$('#left');
 ['dragenter','dragover'].forEach(ev=>left.addEventListener(ev,e=>{ e.preventDefault(); if (!state.busy) left.classList.add('over'); }));
 ['dragleave','drop'].forEach(ev=>left.addEventListener(ev,e=>{ if (ev==='dragleave' && left.contains(e.relatedTarget)) return; e.preventDefault(); left.classList.remove('over'); }));

@@ -41,6 +41,11 @@ errors = []
 URL = "http://127.0.0.1:8799/"
 
 
+def add_photos(pg, files, book=0):
+    """엑셀 상자(book 번째)의 「사진 추가」에 파일을 넣는다."""
+    pg.locator(".book").nth(book).locator("input.bfile").set_input_files(files)
+
+
 def new_page(b, **kw):
     pg = b.new_page(viewport={"width": 1400, "height": 900}, accept_downloads=True, **kw)
     pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -67,7 +72,7 @@ try:
         print("접속 코드 저장 확인:", pg.inner_text("#codestate"))
         pg.click("#codechange")
         # 1) 틀린 코드
-        pg.fill("#code", "wrong"); pg.set_input_files("#file", PNGS[0]); pg.click("#go")
+        pg.fill("#code", "wrong"); add_photos(pg, PNGS[0]); pg.click("#go")
         pg.wait_for_selector(".files .chip.err", timeout=10000)
         assert not pg.locator("#result").is_visible()
         print("틀린 코드 안내:", pg.inner_text(".files .item").replace("\n", " "))
@@ -93,26 +98,36 @@ try:
         assert pg.locator("#modal").is_visible()
         pg.keyboard.press("Escape"); assert pg.locator("#modal").is_hidden()
         # 5) 엑셀 이름 바꾸고 저장
-        pg.fill(".ghead input", "e2e 장부")
+        pg.fill(".bhead input", "e2e 장부")
         with pg.expect_download() as dl:
             pg.click("#save")
         assert dl.value.suggested_filename == "e2e 장부.xlsx", dl.value.suggested_filename
         dl.value.save_as(out)
         # 6) + 로 추가, − 로 빼기
-        pg.set_input_files("#file", PNGS[1])
+        add_photos(pg, PNGS[1])
         assert pg.locator(".files .item").count() == 2
         pg.locator(".files .item").nth(1).locator("button.minus").click()
         assert pg.locator(".files .item").count() == 1
         # 7) 처음부터 다시 → 모두 지워짐
         pg.click("#reset")
         assert pg.locator(".files .item").count() == 0 and pg.locator("#rempty").is_visible() and pg.locator("#result").is_hidden()
-        # 8) 4장을 3장 + 1장으로 나눠 엑셀 2개
-        pg.set_input_files("#file", PNGS[:4])
-        assert pg.locator(".files .item").count() == 4
-        pg.locator(".files .cut button").nth(2).click()   # 3번과 4번 사이
-        assert pg.locator(".files .ghead").count() == 2
-        assert "3장" in pg.locator(".files .ghead").nth(0).inner_text() and "1장" in pg.locator(".files .ghead").nth(1).inner_text()
-        pg.locator(".files .ghead input").nth(1).fill("둘째 장부")
+        # 8) 엑셀 파일 수를 2로 → 상자 2개, 첫 상자 3장 + 둘째 상자 1장
+        assert pg.locator(".book").count() == 1 and pg.inner_text("#bookcount") == "1"
+        pg.click("#bookplus")
+        assert pg.locator(".book").count() == 2 and pg.inner_text("#bookcount") == "2"
+        add_photos(pg, PNGS[:3], 0)
+        add_photos(pg, PNGS[3:4], 1)
+        bsize = lambda i: pg.locator(".book").nth(i).locator(".bsize").inner_text()
+        assert (bsize(0), bsize(1)) == ("3장", "1장"), (bsize(0), bsize(1))
+        # 첫 상자 맨 아래 사진의 ↓ → 둘째 상자로 옮겨지고, ↑ 로 되돌아온다
+        pg.locator(".book").nth(0).locator(".item").nth(2).locator("button", has_text="↓").click()
+        assert (bsize(0), bsize(1)) == ("2장", "2장")
+        pg.locator(".book").nth(1).locator(".item").nth(0).locator("button", has_text="↑").click()
+        assert (bsize(0), bsize(1)) == ("3장", "1장")
+        # 엑셀 수 3 → 2 (빈 상자는 확인 없이 빠짐)
+        pg.click("#bookplus"); assert pg.locator(".book").count() == 3
+        pg.click("#bookminus"); assert pg.locator(".book").count() == 2
+        pg.locator(".bhead input").nth(1).fill("둘째 장부")
         pg.click("#go")
         for _ in range(200):
             if pg.locator(".files .chip.done").count() == 4: break
@@ -140,7 +155,7 @@ try:
         # 9) 중지
         pg.click("#reset")
         FAKE["delay"] = 2.0
-        pg.set_input_files("#file", PNGS[:2]); pg.click("#go")
+        add_photos(pg, PNGS[:2]); pg.click("#go")
         pg.wait_for_selector(".files .chip.work", timeout=5000)
         assert pg.locator("#stop").is_enabled()
         pg.click("#stop")
@@ -156,10 +171,10 @@ try:
         extract.call_model = failing
         pg2 = new_page(b)
         pg2.goto(URL)
-        pg2.fill("#code", "e2e-code"); pg2.set_input_files("#file", PNGS[:3]); pg2.click("#go")
+        pg2.fill("#code", "e2e-code"); add_photos(pg2, PNGS[:3]); pg2.click("#go")
         pg2.wait_for_selector("#status:has-text('멈췄')", timeout=15000)
         assert len(calls) == 2, calls
-        assert "ABC123" in pg2.inner_text("#files")
+        assert "ABC123" in pg2.inner_text("#books")
         print("연속 오류 멈춤 확인:", pg2.inner_text("#status"))
         b.close()
 finally:
