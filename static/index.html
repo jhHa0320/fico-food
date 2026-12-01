@@ -79,6 +79,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible,label.addbtn:focu
 .listhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0 8px}
 .books{display:flex;flex-direction:column;gap:14px}
 @media (max-width:1023px){ .pconly{display:none} }
+#filecount{white-space:nowrap}
 .book{border:1.5px solid var(--line-strong);border-radius:12px;padding:12px;background:#fff}
 .book.active{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink) inset}
 .bhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
@@ -88,7 +89,11 @@ button:focus-visible,input:focus-visible,summary:focus-visible,label.addbtn:focu
 .bhead .bremove{min-height:40px;padding:4px 12px;font-size:.9rem}
 .bdrop{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;cursor:pointer;
   min-height:130px;border:2px dashed var(--line-strong);border-radius:10px;background:var(--soft);padding:16px}
-.bdrop:hover,.bdrop.over{border-color:var(--ink);background:#eeeeee}
+.bdrop:hover{border-color:var(--ink);background:#eeeeee}
+.book.over{border-color:var(--ink);background:#fafafa;box-shadow:0 0 0 2px var(--ink) inset}
+.bdrop.small{flex-direction:row;min-height:48px;padding:6px 12px;margin-top:8px;gap:8px;border-width:1.5px}
+.bdrop.small .plus{width:28px;height:28px;font-size:1.05rem;margin:0}
+.bdrop.small strong{font-size:.98rem}
 .bdrop:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .bdrop input{position:absolute;opacity:0;width:1px;height:1px}
 .bdrop .plus{width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:1.5rem;font-weight:700;margin-bottom:4px}

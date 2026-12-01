@@ -174,25 +174,28 @@ function renderBooks(){
     head.append(name, el('span','bsize', b.files.length+'장'));
     if (editable && n>1) head.append(btn('엑셀 빼기','엑셀 '+(bi+1)+' 빼기',()=>{ if (removeBook(bi)) renderAll(); },'bremove'));
     box.append(head);
-    // 사진 넣는 칸 (누르거나 끌어다 놓기)
+    // 사진 넣는 칸: 사진이 없으면 크게, 사진을 넣은 뒤에는 목록 아래에 작게
+    let drop=null;
     if (editable){
-      const drop=el('label','bdrop');
+      const small = b.files.length>0;
+      drop=el('label','bdrop'+(small?' small':''));
       const inp=el('input','bfile'); inp.type='file'; inp.accept='image/png,image/jpeg,image/webp'; inp.multiple=true;
       inp.setAttribute('aria-label','엑셀 '+(bi+1)+'에 사진 추가');
       inp.addEventListener('change',e=>{ addFiles(e.target.files, bi); e.target.value=''; });
-      drop.append(inp, el('span','plus','＋'), el('strong',null,'사진 추가'), el('small',null,'누르거나 사진을 여기로 끌어다 놓으세요'));
-      ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{ e.preventDefault(); e.stopPropagation(); drop.classList.add('over'); }));
-      drop.addEventListener('dragleave',e=>{ if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
-      drop.addEventListener('drop',e=>{ e.preventDefault(); e.stopPropagation(); drop.classList.remove('over');
+      if (small) drop.append(inp, el('span','plus','＋'), el('strong',null,'사진 더 추가'));
+      else drop.append(inp, el('span','plus','＋'), el('strong',null,'사진 추가'), el('small',null,'누르거나 사진을 여기로 끌어다 놓으세요'));
+      // 상자 어디에 끌어다 놓아도 이 엑셀에 들어간다
+      ['dragenter','dragover'].forEach(ev=>box.addEventListener(ev,e=>{ e.preventDefault(); e.stopPropagation(); box.classList.add('over'); }));
+      box.addEventListener('dragleave',e=>{ if (!box.contains(e.relatedTarget)) box.classList.remove('over'); });
+      box.addEventListener('drop',e=>{ e.preventDefault(); e.stopPropagation(); box.classList.remove('over');
         if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files, bi); });
-      box.append(drop);
     }
     box.addEventListener('focusin',()=>{ if (state.active!==bi){ state.active=bi; document.querySelectorAll('.book').forEach(x=>x.classList.toggle('active', +x.dataset.book===bi)); } });
     // 목록
     const ul=el('ul','files');
     b.files.forEach((f,k)=>ul.append(renderItem(f,bi,k,editable)));
     if (!b.files.length && !editable) ul.append(el('li','hint','사진 없음'));
-    box.append(ul);
+    if (drop && !b.files.length) box.append(drop, ul); else { box.append(ul); if (drop) box.append(drop); }
     wrap.append(box);
   });
 }
