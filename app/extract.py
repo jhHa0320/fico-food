@@ -68,9 +68,6 @@ PROMPT = "\n".join([
     "- columns: 표 머리에 인쇄된 열 이름을 왼쪽부터 순서대로, label 은 보이는 그대로 쓰고 key 는 아래 행 키 중 같은 뜻인 것(없으면 null).",
     "- rows: 표의 모든 거래 행을 위에서 아래로 빠짐없이.",
     "- footer_rows: 표 아래쪽(또는 표 끝)에 인쇄된 합계·월계·누계 같은 줄을 한 줄에 하나씩, 각 줄은 columns 와 같은 개수의 칸으로 맞춰 (빈 칸은 null). 쪽 번호는 넣지 않습니다. 없으면 빈 목록.",
-    "- table_lines: 표에 인쇄된 선 모양. vertical_after = 오른쪽에 세로선이 있는 열의 label 목록(표 맨 오른쪽 끝은 빼고), "
-    "row_lines = 가로선이 줄마다 있으면 'every_row', 거래(날짜가 있는 줄)가 바뀔 때만 있으면 'transaction', 없으면 'none', "
-    "outer_box = 표 바깥 테두리가 있으면 true, header_shaded = 열 이름 줄에 회색 바탕이 있으면 true.",
     "각 행의 키: date (날짜 YYYY-MM-DD 또는 null), gubun (구분: 출고/입금/반입 등 또는 null), account (계정과목 또는 null),",
     "desc (적요), qty (수량), price (단가), amount (금액), tax (세액), txn (거래금액), paid (결제액), balance (잔액).",
     "어느 키에도 맞지 않는 열이 있으면 그 행의 extra 에 {열 이름(label 과 같게): 값} 으로 넣습니다.",
@@ -120,18 +117,8 @@ TOOL = {
                 },
             },
             "footer_rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}},
-            "table_lines": {
-                "type": "object",
-                "properties": {
-                    "vertical_after": {"type": "array", "items": {"type": "string"}},
-                    "row_lines": {"enum": ["every_row", "transaction", "none"]},
-                    "outer_box": {"type": "boolean"},
-                    "header_shaded": {"type": "boolean"},
-                },
-                "required": ["vertical_after", "row_lines", "outer_box", "header_shaded"],
-            },
         },
-        "required": ["rows", "title", "header_lines", "columns", "footer_rows", "table_lines"],
+        "required": ["rows", "title", "header_lines", "columns", "footer_rows"],
     },
 }
 
@@ -207,7 +194,6 @@ def normalize_rows(raw) -> list[dict]:
     return out
 
 
-META_KEYS = ("title", "header_lines", "columns", "footer_rows", "table_lines")
 META_LIMITS = {"text": 300, "lines": 20, "columns": 30, "footer": 20, "label": 60}
 
 
@@ -257,25 +243,7 @@ def normalize_meta(raw) -> dict:
             cells = [_clean_cell(v) for v in r]
         if any(v is not None for v in cells):
             footer.append(cells)
-    return {"title": title, "header_lines": lines, "columns": cols, "footer_rows": footer,
-            "table_lines": _normalize_lines(raw.get("table_lines"), cols)}
-
-
-def _normalize_lines(raw, cols) -> dict | None:
-    """표 선 모양. 형식이 이상하면 None (엑셀은 격자로 그린다). 세로선 label 은 실제 열 이름에 있는 것만 남긴다."""
-    if not isinstance(raw, dict):
-        return None
-    labels = {c["label"] for c in cols}
-    after = []
-    for v in (raw.get("vertical_after") if isinstance(raw.get("vertical_after"), list) else [])[:META_LIMITS["columns"]]:
-        t = _clean_text(v, META_LIMITS["label"])
-        if isinstance(t, str) and t in labels and t not in after:
-            after.append(t)
-    rule = raw.get("row_lines") if raw.get("row_lines") in ("every_row", "transaction", "none") else None
-    out = {"vertical_after": after, "row_lines": rule,
-           "outer_box": raw.get("outer_box") if isinstance(raw.get("outer_box"), bool) else None,
-           "header_shaded": raw.get("header_shaded") if isinstance(raw.get("header_shaded"), bool) else None}
-    return out if (after or rule or out["outer_box"] is not None or out["header_shaded"] is not None) else None
+    return {"title": title, "header_lines": lines, "columns": cols, "footer_rows": footer}
 
 
 _client = None
@@ -340,7 +308,7 @@ def call_model(media_type: str, image_b64: str) -> dict:
                 usage = getattr(resp, "usage", None)
                 return {
                     "rows": rows,
-                    "meta": {k: inp.get(k) for k in META_KEYS},
+                    "meta": {k: inp.get(k) for k in ("title", "header_lines", "columns", "footer_rows")},
                     "usage": {"input_tokens": getattr(usage, "input_tokens", 0), "output_tokens": getattr(usage, "output_tokens", 0)},
                     "model": model,
                 }
@@ -375,7 +343,7 @@ def _rows_from_text(content):
         except ValueError:
             continue
         if isinstance(obj, dict) and isinstance(obj.get("rows"), list):
-            return obj["rows"], {k: obj.get(k) for k in META_KEYS}
+            return obj["rows"], {k: obj.get(k) for k in ("title", "header_lines", "columns", "footer_rows")}
         if isinstance(obj, list) and obj and all(isinstance(x, dict) for x in obj):
             return obj, {}
     return None

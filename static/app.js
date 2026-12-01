@@ -107,19 +107,8 @@ function normalizeMeta(m){
   const footer_rows = Array.isArray(m.footer_rows) ? m.footer_rows.filter(Array.isArray).slice(0,20).map(r=>
     (raw.length ? keep.map(i=>r[i]) : r.slice(0,30)).map(v=>v===undefined ? null : cleanCell(v))
   ).filter(r=>r.some(v=>v!==null)) : [];
-  // 표 선 모양: 세로선은 실제로 남긴 열 이름에 있는 것만
-  let table_lines = null;
-  const tl = m.table_lines;
-  if (tl && typeof tl==='object'){
-    const labels = new Set(columns.map(c=>c.label));
-    const after = Array.isArray(tl.vertical_after) ? tl.vertical_after.filter(x=>typeof x==='string' && labels.has(x.trim().slice(0,60))).map(x=>x.trim().slice(0,60)) : [];
-    const rule = ['every_row','transaction','none'].includes(tl.row_lines) ? tl.row_lines : null;
-    table_lines = {vertical_after:after, row_lines:rule,
-      outer_box: typeof tl.outer_box==='boolean' ? tl.outer_box : null,
-      header_shaded: typeof tl.header_shaded==='boolean' ? tl.header_shaded : null};
-  }
   if (!title && !header_lines.length && !columns.length && !footer_rows.length) return null;
-  return {title, header_lines, columns, footer_rows, table_lines};
+  return {title, header_lines, columns, footer_rows};
 }
 function fmt(k,v){
   if (v===null||v===undefined) return '';
@@ -642,23 +631,13 @@ function download(bytes, filename){
   const a = el('a'); a.href=url; a.download=filename;
   document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 5000);
 }
-// 사진의 표 선 모양 → xlsx.js 의 lines (세로선은 "그 열의 왼쪽" 번호로)
-function excelLines(m){
-  const tl = m && m.table_lines;
-  if (!tl || !m.columns.length) return null;
-  const vertical = [];
-  tl.vertical_after.forEach(label=>{ const j=m.columns.findIndex(c=>c.label===label); if (j>=0) vertical.push(j+1); });
-  return {vertical, rows: tl.row_lines==='every_row' ? 'every' : (tl.row_lines || 'transaction'),
-          outer: tl.outer_box!==false, headerShaded: !!tl.header_shaded};
-}
 function buildFor(g){
   const m = groupMeta(g);
   return buildXlsx(exportRows(g.i), {
     sheetName: sheetNameFor(m),
     title: m ? m.title : null,                      // 사진에 인쇄된 장부 제목 (사용자가 정한 이름이 아님)
     headerLines: m ? m.header_lines : [],           // 사진의 거래처·기간 등 머리 줄
-    columnSpec: m && m.columns.length ? m.columns : null,
-    lines: excelLines(m)                             // 사진의 표 선 모양 (없으면 격자)
+    columnSpec: m && m.columns.length ? m.columns : null
   });
 }
 function saveGroups(list){

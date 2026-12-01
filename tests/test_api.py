@@ -25,7 +25,7 @@ def test_success_normalizes_numbers(client, png_bytes, fake_model):
     assert set(body) == {"rows", "meta"}  # 모델 이름·토큰 수는 화면에 보내지 않는다
     assert r.headers["cache-control"] == "no-store"
     assert len(fake_model) == 1
-    assert body["meta"] == {"title": None, "header_lines": [], "columns": [], "footer_rows": [], "table_lines": None}  # 모델이 안 주면 빈 값
+    assert body["meta"] == {"title": None, "header_lines": [], "columns": [], "footer_rows": []}  # 모델이 안 주면 빈 값
 
 
 def test_wrong_code_401_and_model_not_called(client, png_bytes, fake_model):
