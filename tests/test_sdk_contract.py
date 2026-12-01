@@ -69,22 +69,54 @@ def test_truncated_response(monkeypatch):
     assert "잘렸" in e.value.message
 
 
-def err(status, etype, msg):
-    return lambda r: httpx.Response(status, json={"type": "error", "error": {"type": etype, "message": msg}})
+def err(status, etype, msg, request_id="req_test123"):
+    return lambda r: httpx.Response(status, headers={"request-id": request_id},
+                                    json={"type": "error", "error": {"type": etype, "message": msg}})
 
 
-@pytest.mark.parametrize("handler,status,phrase", [
-    (err(401, "authentication_error", "invalid x-api-key"), 500, "API 키"),
-    (err(429, "rate_limit_error", "rate limited"), 429, "몰려"),
-    (err(400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API."), 502, "크레딧"),
-    (err(529, "overloaded_error", "Overloaded"), 502, "잠시 뒤"),
-    (err(500, "api_error", "Internal server error"), 502, "잠시 뒤"),
+CONFIG = "서버 설정 문제"
+BUSY = "잠시 바쁘거나"
+
+
+@pytest.mark.parametrize("handler,status,phrase,secret", [
+    (err(401, "authentication_error", "invalid x-api-key"), 502, CONFIG, "x-api-key"),
+    (err(403, "permission_error", "key not allowed for model"), 502, CONFIG, "not allowed"),
+    (err(404, "not_found_error", "model: claude-sonnet-5-5"), 502, CONFIG, "claude-sonnet"),
+    (err(400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API."), 502, CONFIG, "credit"),
+    (err(400, "invalid_request_error", "tool_choice: bad value"), 502, CONFIG, "tool_choice"),
+    (err(429, "rate_limit_error", "rate limited"), 429, "몰려", "rate limited"),
+    (err(529, "overloaded_error", "Overloaded"), 502, BUSY, "Overloaded"),
+    (err(500, "api_error", "Internal server error"), 502, BUSY, "Internal"),
 ])
-def test_api_errors_become_korean_messages(monkeypatch, handler, status, phrase):
+def test_api_errors_screen_vs_log(monkeypatch, caplog, handler, status, phrase, secret):
+    """화면 문구에는 범주별 안내와 오류 번호만, 원인은 로그에만."""
     use_transport(monkeypatch, handler)
-    with pytest.raises(extract.ExtractError) as e:
-        extract.call_model("image/png", "QUJD")
-    assert e.value.status == status and phrase in e.value.message
+    with caplog.at_level("WARNING", logger="ledger"):
+        with pytest.raises(extract.ExtractError) as e:
+            extract.call_model("image/png", "QUJD")
+    x = e.value
+    assert x.status == status and phrase in x.message
+    assert x.ref and f"오류 번호 {x.ref}" in x.message
+    assert secret not in x.message and "error" not in x.message.lower()
+    assert x.billed is False
+    line = next(r.getMessage() for r in caplog.records if x.ref in r.getMessage())
+    assert secret in line and "request_id=req_test123" in line and "status=" in line
+
+
+def test_log_is_sanitized(monkeypatch, caplog):
+    nasty = "bad sk-ant-api03-SECRETSECRETSECRET\nFAKE log line " + "x" * 1000
+    use_transport(monkeypatch, err(400, "invalid_request_error", nasty))
+    with caplog.at_level("WARNING", logger="ledger"):
+        with pytest.raises(extract.ExtractError):
+            extract.call_model("image/png", "QUJD")
+    text = caplog.text
+    assert "SECRETSECRET" not in text and "sk-ant-api0***" in text
+    assert "\nFAKE" not in text  # 줄바꿈으로 가짜 로그 줄을 만들 수 없다
+    assert max(len(r.getMessage()) for r in caplog.records) < 700
+
+
+def test_refs_are_random():
+    assert len({extract.new_ref() for _ in range(50)}) == 50
 
 
 def test_connection_error(monkeypatch):
@@ -93,7 +125,7 @@ def test_connection_error(monkeypatch):
     use_transport(monkeypatch, boom)
     with pytest.raises(extract.ExtractError) as e:
         extract.call_model("image/png", "QUJD")
-    assert e.value.status == 502 and "연결" in e.value.message
+    assert e.value.status == 502 and BUSY in e.value.message and e.value.ref
 
 
 def test_guard_blocks_real_client():

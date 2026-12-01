@@ -95,3 +95,42 @@ def test_error_detail_does_not_leak_internals(client, png_bytes, monkeypatch):
     r = TestClient(main.app, raise_server_exceptions=False).post(
         "/api/transcribe", files={"file": ("a.png", png_bytes, "image/png")}, headers={"X-Access-Code": "secret-code"})
     assert r.status_code == 500 and "secret" not in r.text
+
+
+def test_unexpected_error_gives_ref_only(png_bytes, monkeypatch, caplog):
+    def boom(*a):
+        raise RuntimeError("secret internal path /srv/app")
+    monkeypatch.setattr(extract, "call_model", boom)
+    from fastapi.testclient import TestClient
+    with caplog.at_level("INFO", logger="ledger"):
+        r = TestClient(main.app, raise_server_exceptions=False).post(
+            "/api/transcribe", files={"file": ("a.png", png_bytes, "image/png")}, headers={"X-Access-Code": "secret-code"})
+    assert r.status_code == 500 and "오류 번호" in r.json()["detail"] and "secret" not in r.text
+    ref = r.json()["detail"].split("오류 번호 ")[1][:6]
+    assert ref in caplog.text and "RuntimeError" in caplog.text  # 원인은 로그에
+
+
+def test_failed_unbilled_call_refunds_quota(client, png_bytes, monkeypatch):
+    monkeypatch.setenv("DAILY_LIMIT", "1")
+    def boom(*a):
+        raise extract.ExtractError(502, "x", ref="ABC123")
+    monkeypatch.setattr(extract, "call_model", boom)
+    assert post(client, png_bytes).status_code == 502
+    assert post(client, png_bytes).status_code == 502  # 한도 1인데도 다시 시도 가능 (비용 없는 실패는 돌려줌)
+
+
+def test_billed_failure_counts_quota(client, png_bytes, monkeypatch):
+    monkeypatch.setenv("DAILY_LIMIT", "1")
+    def boom(*a):
+        raise extract.ExtractError(502, "x", ref="ABC123", billed=True)
+    monkeypatch.setattr(extract, "call_model", boom)
+    assert post(client, png_bytes).status_code == 502
+    assert post(client, png_bytes).status_code == 429
+
+
+def test_access_code_never_logged(client, png_bytes, fake_model, caplog):
+    with caplog.at_level("INFO", logger="ledger"):
+        post(client, png_bytes, code="wrong-code-XYZ")
+        post(client, png_bytes)
+    assert "wrong-code-XYZ" not in caplog.text and "secret-code" not in caplog.text
+    assert "test-key" not in caplog.text

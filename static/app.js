@@ -114,7 +114,7 @@ async function convertAll(){
   if (!todo.length) return;
   state.busy=true; state.ctl=new AbortController();
   $('#stop').hidden=false; updateButtons(); renderFiles();
-  let fatal=false, doneNow=0;
+  let fatal=false, doneNow=0, serverFails=0, stoppedEarly=false;
   for (let n=0; n<todo.length; n++){
     const f = todo[n];
     f.status='working'; f.err=''; f.chars=0; renderFiles();
@@ -130,16 +130,20 @@ async function convertAll(){
         const err = new Error('http '+resp.status);
         err.code = resp.status===401 ? 'unauthorized' : resp.status===429 ? 'rate_limited' : 'upstream_error';
         err.detail = (body && typeof body.detail==='string') ? body.detail : '';
+        err.status = resp.status;
         throw err;
       }
       f.rows = normalizeRows(body && body.rows);
       if (!f.rows.length){ f.status='error'; f.err='표에서 읽은 줄이 없습니다. 표가 잘 보이는 사진인지 확인해 주세요.'; }
       else { f.status='done'; doneNow++; }
+      serverFails=0;
     }catch(e){
       const code = (e && e.name==='AbortError') ? 'cancelled' : (e && e.code) ? e.code : (e && e.name==='TypeError') ? 'network' : 'upstream_error';
       if (code==='cancelled'){ f.status='idle'; f.err=''; fatal=true; }
       else {
         f.status='error'; f.err=(e && e.detail) || copyFor(code); if (FATAL.has(code)) fatal=true;
+        // 서버 쪽 오류가 연달아 나면 같은 원인일 가능성이 커서 나머지 사진은 보내지 않는다
+        if (e && e.status>=500){ serverFails++; if (serverFails>=2){ fatal=true; stoppedEarly=true; } } else serverFails=0;
         if (code==='unauthorized') forgetCode();
       }
     }finally{ clearInterval(timer); }
@@ -150,7 +154,8 @@ async function convertAll(){
   setProgress(null);
   const done = state.files.filter(f=>f.status==='done').length;
   const failed = state.files.some(f=>f.status==='error');
-  setStatus(done ? ('변환이 끝났습니다. 아래에서 결과를 확인하세요.'+(failed?' 오류가 난 사진은 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : '');
+  if (stoppedEarly) setStatus('같은 오류가 연달아 나서 나머지 사진은 보내지 않고 멈췄습니다. 사진 옆의 오류 번호를 관리자에게 알려 주세요.');
+  else setStatus(done ? ('변환이 끝났습니다. 아래에서 결과를 확인하세요.'+(failed?' 오류가 난 사진은 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : '');
   renderFiles(); updateButtons();
   if (doneNow && !$('#result').hidden) $('#result').scrollIntoView({behavior:reduceMotion?'auto':'smooth', block:'start'});
 }

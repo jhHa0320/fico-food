@@ -2,7 +2,10 @@
 """장부 이미지 -> 행(JSON) 변환. Anthropic API 호출은 이 파일에만 모아 둔다."""
 import base64
 import io
+import logging
 import os
+import re
+import secrets
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -20,13 +23,40 @@ ROW_KEYS = ["date", "gubun", "account", "desc", "qty", "price", "amount", "tax",
 NUM_KEYS = {"qty", "price", "amount", "tax", "txn", "paid", "balance"}
 
 
-class ExtractError(Exception):
-    """사용자에게 보여줄 수 있는 오류. status 는 HTTP 상태 코드."""
+log = logging.getLogger("ledger")
 
-    def __init__(self, status: int, message: str):
+
+class ExtractError(Exception):
+    """사용자에게 보여줄 수 있는 오류. status 는 HTTP 상태 코드.
+    message 에는 내부 정보(외부 API 오류 원문, 키, 모델 이름 등)를 넣지 않는다. 자세한 내용은 로그에만 남기고
+    화면에는 로그를 찾을 수 있는 오류 번호(ref)만 보여 준다. billed=True 는 모델 호출 비용이 이미 발생한 경우."""
+
+    def __init__(self, status: int, message: str, *, ref: str | None = None, billed: bool = False):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.ref = ref
+        self.billed = billed
+
+
+def new_ref() -> str:
+    """로그와 화면을 잇는 오류 번호. 무작위라 내부 정보를 담지 않는다."""
+    return secrets.token_hex(3).upper()
+
+
+_SECRET_RE = re.compile(r"(sk-ant-[A-Za-z0-9_\-]{4})[A-Za-z0-9_\-]*")
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def safe_log(value, limit: int = 300) -> str:
+    """로그에 넣기 전 정리: API 키 모양은 가리고, 줄바꿈 등 제어문자를 없애(로그 위조 방지) 길이를 자른다."""
+    s = _SECRET_RE.sub(r"\1***", str(value))
+    s = _CTRL_RE.sub(" ", s)
+    return s[:limit]
+
+
+MSG_CONFIG = "서버 설정 문제로 변환하지 못했습니다. 관리자에게 오류 번호 {ref}를 알려 주세요."
+MSG_BUSY = "Claude 서버가 잠시 바쁘거나 연결이 불안정합니다. 1분쯤 뒤 다시 시도해 주세요. (오류 번호 {ref})"
 
 
 PROMPT = "\n".join([
@@ -167,18 +197,19 @@ def call_model(media_type: str, image_b64: str) -> dict:
                 {"type": "text", "text": PROMPT},
             ]}],
         )
-    except anthropic.AuthenticationError:
-        raise ExtractError(500, "서버의 API 키 설정에 문제가 있습니다. 관리자에게 알려 주세요.")
-    except anthropic.RateLimitError:
-        raise ExtractError(429, "요청이 몰려 잠시 처리할 수 없습니다. 1분 뒤 다시 시도해 주세요.")
-    except anthropic.APIConnectionError:
-        raise ExtractError(502, "Claude 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.")
     except anthropic.APIStatusError as e:
-        if getattr(e, "status_code", 0) == 402 or "credit" in str(e).lower():
-            raise ExtractError(502, "API 크레딧이 부족합니다. 관리자에게 알려 주세요.")
-        raise ExtractError(502, "Claude 처리 중 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.")
+        raise _api_error(e, model)
+    except anthropic.APIConnectionError as e:
+        ref = new_ref()
+        log.warning("anthropic_error ref=%s kind=connection model=%s detail=%s", ref, safe_log(model, 60),
+                    safe_log(type(e).__name__, 60))
+        raise ExtractError(502, MSG_BUSY.format(ref=ref), ref=ref)
     if resp.stop_reason == "max_tokens":
-        raise ExtractError(502, "표가 너무 길어 결과가 잘렸습니다. 이미지를 반으로 나눠 올려 주세요.")
+        ref = new_ref()
+        log.warning("model_truncated ref=%s model=%s request_id=%s", ref, safe_log(model, 60),
+                    safe_log(getattr(resp, "_request_id", None) or "-", 80))
+        raise ExtractError(502, f"표가 너무 길어 결과가 잘렸습니다. 사진을 위아래 반으로 나눠 올려 주세요. (오류 번호 {ref})",
+                           ref=ref, billed=True)
     for block in resp.content:
         if getattr(block, "type", "") == "tool_use" and block.name == "save_rows":
             rows = (block.input or {}).get("rows")
@@ -189,7 +220,31 @@ def call_model(media_type: str, image_b64: str) -> dict:
                     "usage": {"input_tokens": getattr(usage, "input_tokens", 0), "output_tokens": getattr(usage, "output_tokens", 0)},
                     "model": model,
                 }
-    raise ExtractError(502, "표를 읽지 못했습니다. 다시 시도해 주세요.")
+    ref = new_ref()
+    log.warning("model_no_tool_use ref=%s model=%s stop_reason=%s", ref, safe_log(model, 60),
+                safe_log(getattr(resp, "stop_reason", "-"), 40))
+    raise ExtractError(502, f"표를 읽지 못했습니다. 다시 시도해 주세요. (오류 번호 {ref})", ref=ref, billed=True)
+
+
+def _api_error(e, model: str) -> ExtractError:
+    """Anthropic API 오류를 로그에 자세히 남기고, 화면용으로는 범주별 안내 + 오류 번호만 돌려준다."""
+    ref = new_ref()
+    status = getattr(e, "status_code", 0) or 0
+    body = getattr(e, "body", None)
+    err = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    etype = err.get("type") or type(e).__name__
+    emsg = err.get("message") or ""
+    log.warning("anthropic_error ref=%s status=%s type=%s request_id=%s model=%s msg=%s", ref, status,
+                safe_log(etype, 60), safe_log(getattr(e, "request_id", None) or "-", 80), safe_log(model, 60),
+                safe_log(emsg))
+    if status == 429:
+        return ExtractError(429, f"요청이 몰려 잠시 처리할 수 없습니다. 1분 뒤 다시 시도해 주세요. (오류 번호 {ref})", ref=ref)
+    if status == 413:
+        return ExtractError(413, f"사진 용량이 커서 보낼 수 없습니다. 크기를 줄여 다시 올려 주세요. (오류 번호 {ref})", ref=ref)
+    if status >= 500:  # 500, 529(과부하) 등 일시적인 문제
+        return ExtractError(502, MSG_BUSY.format(ref=ref), ref=ref)
+    # 400·401·402·403·404 등: 키, 크레딧, 모델 이름, 요청 형식 같은 서버 쪽 설정 문제. 원인은 로그에서 확인한다.
+    return ExtractError(502, MSG_CONFIG.format(ref=ref), ref=ref)
 
 
 def extract_rows(data: bytes) -> dict:

@@ -22,7 +22,22 @@
 `main` 브랜치에 푸시하면 자동으로 다시 배포됩니다(`autoDeploy: true`).
 
 ## 잘 안 될 때
-- 화면에 "서버에 접속 코드가 설정되지 않았습니다": `APP_PASSWORD`가 비어 있습니다. Render의 Environment에서 입력하세요.
-- "서버의 API 키 설정에 문제가 있습니다": `ANTHROPIC_API_KEY`가 틀렸습니다.
-- "API 크레딧이 부족합니다": 콘솔에서 크레딧을 충전하세요.
-- 로그는 Render의 Logs 탭에서 봅니다. 줄 수와 토큰 수만 남고 이미지 내용은 남지 않습니다.
+화면에는 원인 대신 **오류 번호**(예: `3FA91C`)만 나옵니다. Render의 **Logs** 탭 검색창에 그 번호를 넣으면 원인이 적힌 줄이 나옵니다.
+
+```
+anthropic_error ref=3FA91C status=404 type=not_found_error request_id=req_... model=claude-sonnet-5-5 msg=model: ...
+```
+
+| 로그의 `status` / `type` | 뜻 | 할 일 |
+|---|---|---|
+| 401 `authentication_error` | API 키가 틀림 | Render Environment의 `ANTHROPIC_API_KEY`를 다시 붙여 넣기 (앞뒤 공백 주의) |
+| 400 + msg에 `credit balance` | 크레딧 부족 | console.anthropic.com 에서 충전 |
+| 403 `permission_error` | 이 키로 그 모델을 쓸 수 없음 | 콘솔에서 키 권한 확인, 또는 `MODEL` 변경 |
+| 404 `not_found_error` | 모델 이름이 틀림 | Render Environment의 `MODEL` 값 확인 (비우면 기본값) |
+| 400 `invalid_request_error` (그 밖) | 요청 형식 문제 | msg 내용을 개발자에게 전달 |
+| 429 / 500 / 529 | 일시적인 혼잡 | 잠시 뒤 다시 시도 |
+| `transcribe unexpected` | 서버 코드 오류 | 그 아래 줄의 오류 내용을 개발자에게 전달 |
+
+- 화면에 "서버에 접속 코드가 설정되지 않았습니다": `APP_PASSWORD`가 비어 있습니다.
+- 로그에는 API 키·접속 코드·사진 내용이 남지 않습니다. API 키처럼 생긴 글자는 앞부분만 남기고 가립니다.
+- 비용이 나가지 않은 실패는 하루 사용량에서 빼 줍니다. 서버 오류가 2번 연달아 나면 화면이 나머지 사진을 보내지 않고 멈춥니다.

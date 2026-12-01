@@ -85,7 +85,8 @@ def _prune(dq: deque, window: float, now: float):
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    # 프록시 헤더에서 온 값이라 그대로 로그에 쓰지 않고 정리한다
+    return extract.safe_log(request.client.host if request.client else "unknown", 64)
 
 
 def _check_access(ip: str, code: str):
@@ -98,12 +99,21 @@ def _check_access(ip: str, code: str):
         _prune(_fails[ip], FAIL_WINDOW, now)
         _prune(_all_fails, FAIL_WINDOW, now)
         if len(_fails[ip]) >= FAIL_LIMIT or len(_all_fails) >= GLOBAL_FAIL_LIMIT:
+            log.warning("access locked ip=%s ip_fails=%s all_fails=%s", ip, len(_fails[ip]), len(_all_fails))
             raise HTTPException(429, "접속 코드를 여러 번 틀려 잠시 막혔습니다. 10분 뒤 다시 시도해 주세요.")
     if not hmac.compare_digest(code.encode("utf-8"), password.encode("utf-8")):
         with _lock:
             _fails[ip].append(now)
             _all_fails.append(now)
+        log.info("access denied ip=%s", ip)  # 입력한 코드는 남기지 않는다
         raise HTTPException(401, "접속 코드가 맞지 않습니다.")
+
+
+def _refund_quota():
+    """비용이 나가지 않은 실패는 하루 사용량에서 돌려준다."""
+    with _lock:
+        if _daily["count"] > 0:
+            _daily["count"] -= 1
 
 
 def _check_quota(ip: str):
@@ -169,8 +179,15 @@ async def transcribe(request: Request):
     try:
         result = await run_in_threadpool(extract.extract_rows, data)
     except extract.ExtractError as e:
-        log.info("transcribe fail ip=%s status=%s bytes=%s", ip, e.status, len(data))
+        if not e.billed:
+            _refund_quota()
+        log.info("transcribe fail ip=%s status=%s ref=%s billed=%s bytes=%s", ip, e.status, e.ref or "-", e.billed, len(data))
         raise HTTPException(e.status, e.message)
+    except Exception:
+        ref = extract.new_ref()
+        _refund_quota()
+        log.exception("transcribe unexpected ref=%s ip=%s bytes=%s", ref, ip, len(data))
+        raise HTTPException(500, f"알 수 없는 오류로 변환하지 못했습니다. 관리자에게 오류 번호 {ref}를 알려 주세요.")
     u = result.get("usage", {})
     usd = extract.cost_usd(result.get("model") or "", u.get("input_tokens"), u.get("output_tokens"))
     krw = usd * _int_env("KRW_PER_USD", 1400)

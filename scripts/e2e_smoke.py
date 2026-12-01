@@ -32,7 +32,7 @@ try:
         b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH", "/usr/bin/google-chrome"), args=["--no-sandbox"])
         pg = b.new_page(viewport={"width": 1200, "height": 900}, accept_downloads=True)
         pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text else None)  # CSP 위반 등
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text and "502" not in m.text else None)  # CSP 위반 등
         pg.goto("http://127.0.0.1:8799/")
         # 1) 틀린 코드
         pg.fill("#code", "wrong"); pg.set_input_files("#file", str(png)); pg.click("#go")
@@ -60,6 +60,25 @@ try:
         with pg.expect_download() as dl:
             pg.click("#save")
         dl.value.save_as(out)
+        # 5) 서버 오류가 2번 연달아 나면 나머지 사진은 보내지 않고 멈춘다
+        calls = []
+        def failing(media, b64):
+            calls.append(1)
+            raise extract.ExtractError(502, "서버 설정 문제로 변환하지 못했습니다. 관리자에게 오류 번호 ABC123를 알려 주세요.", ref="ABC123")
+        extract.call_model = failing
+        pg2 = b.new_page(); pg2.on("pageerror", lambda e: errors.append(str(e)))
+        pg2.goto("http://127.0.0.1:8799/")
+        pngs = []
+        for i in range(3):
+            q = ROOT / f"e2e_fail_{i}.png"; Image.new("RGB", (300, 200), "white").save(q); pngs.append(str(q))
+        try:
+            pg2.fill("#code", "e2e-code"); pg2.set_input_files("#file", pngs); pg2.click("#go")
+            pg2.wait_for_selector("#status:has-text('멈췄')", timeout=15000)
+            assert len(calls) == 2, calls
+            assert "ABC123" in pg2.inner_text("#files")
+            print("연속 오류 멈춤 확인:", pg2.inner_text("#status"))
+        finally:
+            for q in pngs: pathlib.Path(q).unlink(missing_ok=True)
         b.close()
 finally:
     server.should_exit = True
