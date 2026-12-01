@@ -111,7 +111,7 @@ def _check_quota(ip: str):
     today = datetime.now(KST).strftime("%Y-%m-%d")
     per_min = _int_env("RATE_PER_MIN", 6)
     global_per_min = _int_env("GLOBAL_RATE_PER_MIN", 20)
-    daily_limit = _int_env("DAILY_LIMIT", 150)
+    daily_limit = _int_env("DAILY_LIMIT", extract.DEFAULT_DAILY_LIMIT)
     with _lock:
         if _daily["date"] != today:
             _daily.update(date=today, count=0)
@@ -172,8 +172,11 @@ async def transcribe(request: Request):
         log.info("transcribe fail ip=%s status=%s bytes=%s", ip, e.status, len(data))
         raise HTTPException(e.status, e.message)
     u = result.get("usage", {})
-    log.info("transcribe ok ip=%s rows=%s in=%s out=%s sec=%.1f", ip, len(result["rows"]),
-             u.get("input_tokens"), u.get("output_tokens"), time.time() - t0)
+    usd = extract.cost_usd(result.get("model") or "", u.get("input_tokens"), u.get("output_tokens"))
+    krw = usd * _int_env("KRW_PER_USD", 1400)
+    log.info("transcribe ok ip=%s rows=%s in=%s out=%s cost=$%.4f (약 %.0f원) today=%s/%s sec=%.1f", ip,
+             len(result["rows"]), u.get("input_tokens"), u.get("output_tokens"), usd, krw,
+             _daily["count"], _int_env("DAILY_LIMIT", extract.DEFAULT_DAILY_LIMIT), time.time() - t0)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 

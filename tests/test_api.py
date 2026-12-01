@@ -100,3 +100,19 @@ def test_empty_rows_is_422(client, png_bytes, monkeypatch):
     from app import extract
     monkeypatch.setattr(extract, "call_model", lambda m, b: {"rows": [], "usage": {}, "model": "x"})
     assert post(client, png_bytes).status_code == 422
+
+
+def test_default_daily_limit_is_20(client, png_bytes, fake_model, monkeypatch):
+    monkeypatch.setenv("RATE_PER_MIN", "100")
+    monkeypatch.setenv("GLOBAL_RATE_PER_MIN", "100")
+    codes = [post(client, png_bytes).status_code for _ in range(21)]
+    assert codes[:20] == [200] * 20 and codes[20] == 429
+    assert len(fake_model) == 20
+
+
+def test_cost_is_logged(client, png_bytes, fake_model, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger="ledger"):
+        post(client, png_bytes)
+    # 가짜 사용량 입력 1,600 / 출력 200, 가격 $2/$10 → $0.0052
+    assert "cost=$0.0052" in caplog.text and "today=1/20" in caplog.text

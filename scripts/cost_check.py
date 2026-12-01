@@ -25,14 +25,11 @@ from PIL import Image  # noqa: E402
 
 from app import extract  # noqa: E402
 
-# 100만 토큰당 달러. 최신 가격은 https://docs.claude.com/en/docs/about-claude/pricing 에서 확인.
-PRICES = {"claude-sonnet-5-5": (2.0, 10.0)}
 KRW_PER_USD = float(os.environ.get("KRW_PER_USD", 1400))
 
 
-def price_for(model):
-    pin, pout = PRICES.get(model, PRICES["claude-sonnet-5-5"])
-    return float(os.environ.get("PRICE_IN", pin)), float(os.environ.get("PRICE_OUT", pout))
+price_for = extract.price_per_mtok
+DAILY = int(os.environ.get("DAILY_LIMIT", extract.DEFAULT_DAILY_LIMIT))
 
 
 def text_tokens_range(s: str) -> tuple[int, int]:
@@ -72,7 +69,7 @@ def estimate(path_or_img, rows_for_output=None, label=""):
         c_lo = in_lo * pin / 1e6 + olo * pout / 1e6
         c_hi = in_hi * pin / 1e6 + ohi * pout / 1e6
         print(f"  한 장 비용 ({model}, 입력 ${pin}/출력 ${pout} per 1M): {won(c_lo)} ~ {won(c_hi)}")
-        print(f"  하루 한도 150장을 다 써도 최대 {won(c_hi * 150)}")
+        print(f"  하루 한도 {DAILY}장을 다 써도 최대 {won(c_hi * DAILY)}")
     return media, b64, model
 
 

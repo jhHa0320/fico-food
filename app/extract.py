@@ -12,6 +12,10 @@ MAX_LONG_EDGE = 2576          # 이보다 크면 줄여서 보낸다 (큰 이미
 MAX_BASE64_BYTES = 4_500_000  # API 이미지 5MB 제한 여유
 MAX_PIXELS = 40_000_000       # 이보다 해상도가 크면 거부 (작은 파일로 메모리를 터뜨리는 이미지 방지)
 DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_DAILY_LIMIT = 20
+# 100만 토큰당 달러 (입력, 출력). 로그에 비용을 찍는 용도. PRICE_IN, PRICE_OUT 환경변수로 바꿀 수 있다.
+# 최신 가격: https://docs.claude.com/en/docs/about-claude/pricing
+PRICES = {"claude-sonnet-5-5": (2.0, 10.0)}
 ROW_KEYS = ["date", "gubun", "account", "desc", "qty", "price", "amount", "tax", "txn", "paid", "balance"]
 NUM_KEYS = {"qty", "price", "amount", "tax", "txn", "paid", "balance"}
 
@@ -125,6 +129,19 @@ def normalize_rows(raw) -> list[dict]:
 
 
 _client = None
+
+
+def price_per_mtok(model: str) -> tuple[float, float]:
+    pin, pout = PRICES.get(model, PRICES[DEFAULT_MODEL])
+    try:
+        return float(os.environ.get("PRICE_IN", pin)), float(os.environ.get("PRICE_OUT", pout))
+    except ValueError:
+        return pin, pout
+
+
+def cost_usd(model: str, input_tokens, output_tokens) -> float:
+    pin, pout = price_per_mtok(model)
+    return (input_tokens or 0) * pin / 1e6 + (output_tokens or 0) * pout / 1e6
 
 
 def _get_client():
