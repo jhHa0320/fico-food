@@ -1,8 +1,9 @@
 (function(){
 'use strict';
 /* 화면 구성
-   왼쪽: 접속 코드, 만들 엑셀 파일 수(− N +), 엑셀마다 상자(이름, 사진 넣는 칸, 사진 목록), 변환 시작/중지/처음부터 다시
-   오른쪽: 엑셀별 탭, 검산 결과, 고칠 수 있는 표, 저장
+   입력 화면(가운데 크게): 접속 코드, 만들 엑셀 파일 수(− N +), 엑셀마다 상자(이름, 큰 사진 넣는 칸, 사진 목록), 변환 시작
+   결과 화면(「변환 시작」을 누르면 넘어감): 진행 상황, 중지/처음부터 다시, 엑셀별 탭, 검산 결과, 고칠 수 있는 표, 저장
+   두 화면은 주소 끝(#result)과 브라우저 뒤로 가기로도 오간다.
    엑셀 상자 하나 = 엑셀 파일 하나(시트 1개). 검산(verifyRows)은 엑셀마다 따로 해서 잔액이 다른 파일로 이어지지 않게 한다. */
 const $ = (s)=>document.querySelector(s);
 const state = { books:[], active:0, cur:0, res:[], ctl:null, busy:false, nextId:1 };
@@ -150,13 +151,47 @@ function resetAll(){
   if (hasWork && !window.confirm('올린 사진과 변환 결과를 모두 지우고 처음부터 다시 할까요?')) return;
   if (state.ctl) state.ctl.abort();
   clearAll();
-  closeModal(); setStatus(''); $('#savemsg').textContent=''; $('#again').hidden=true; $('#again').textContent=''; $('#onlybad').checked=false;
+  closeModal(); showView('input'); setStatus(''); $('#savemsg').textContent=''; $('#again').hidden=true; $('#again').textContent=''; $('#onlybad').checked=false;
   renderAll();
 }
+
+// ---------- 화면 전환 ----------
+let view='input';
+function showView(v, push){
+  if (v===view) return;
+  view=v;
+  $('#inputView').hidden = v!=='input'; $('#resultView').hidden = v!=='result';
+  if (push!==false){ try{ history.pushState({view:v}, '', v==='result' ? '#result' : location.pathname); }catch(e){} }
+  window.scrollTo(0,0);
+}
+window.addEventListener('popstate',e=>{ showView((e.state && e.state.view) || (location.hash==='#result' && state.files.length ? 'result' : 'input'), false); });
+function goBack(){
+  if (history.state && history.state.view==='result') history.back(); else showView('input');
+}
+
+function renderProgress(){
+  const ul=$('#plist'); ul.textContent='';
+  const multi = state.books.length>1;
+  state.books.forEach((b,bi)=>b.files.forEach((f,k)=>{
+    const li=el('li', f.status==='error'?'err':'');
+    if (multi) li.append(el('span','pbook','엑셀 '+(bi+1)));
+    li.append(el('span','pname',(k+1)+'. '+f.name));
+    const chip=el('span','chip');
+    chip.textContent = f.status==='working' ? ('읽는 중…'+(f.chars?' ('+f.chars+'초)':''))
+      : ({idle:'대기',done:'완료 ('+f.rows.length+'줄)',error:'오류'}[f.status]);
+    chip.classList.toggle('err', f.status==='error'); chip.classList.toggle('done', f.status==='done'); chip.classList.toggle('work', f.status==='working');
+    li.append(chip); f._chip=chip;
+    if (f.err) li.append(el('p','msg err',f.err));
+    ul.append(li);
+  }));
+  ul.hidden = !ul.children.length;
+}
+function renderLists(){ renderBooks(); renderProgress(); }
 
 function renderBooks(){
   const wrap=$('#books'); wrap.textContent='';
   const editable = !state.busy && !isDemo(), n=state.books.length;
+  wrap.classList.toggle('single', n===1); wrap.classList.toggle('multi', n>1);
   $('#bookcount').textContent=String(n);
   $('#bookminus').disabled = !editable || n<=1;
   $('#bookplus').disabled = !editable || n>=MAX_BOOKS;
@@ -232,15 +267,16 @@ function setProgress(pct, working){
 }
 async function convertAll(){
   if (state.busy) return;
-  if (!getCode()){ showCodeField(true,true); setStatus('접속 코드를 먼저 입력해 주세요.'); return; }
+  if (!getCode()){ showCodeField(true,true); setStatus('접속 코드를 먼저 입력하고 「저장」을 눌러 주세요.'); return; }
   const todo = state.files.filter(f=>!f.demo && f.status!=='done');
   if (!todo.length) return;
   state.busy=true; state.ctl=new AbortController();
-  updateButtons(); renderBooks();
-  let fatal=false, doneNow=0, serverFails=0, stoppedEarly=false, cancelled=false;
+  showView('result'); $('#savemsg').textContent='';
+  updateButtons(); renderLists(); renderResult();
+  let fatal=false, doneNow=0, serverFails=0, stoppedEarly=false, cancelled=false, badCode=false;
   for (let n=0; n<todo.length; n++){
     const f = todo[n];
-    f.status='working'; f.err=''; f.chars=0; renderBooks();
+    f.status='working'; f.err=''; f.chars=0; renderLists();
     setProgress(n/todo.length*100, true);
     setStatus((n+1)+'/'+todo.length+'번째 사진을 읽는 중입니다. 화면을 닫지 말고 기다려 주세요.');
     const t0 = Date.now();
@@ -268,11 +304,11 @@ async function convertAll(){
         f.status='error'; f.err=(e && e.detail) || copyFor(code); if (FATAL.has(code)) fatal=true;
         // 서버 쪽 오류가 연달아 나면 같은 원인일 가능성이 커서 나머지 사진은 보내지 않는다
         if (e && e.status>=500){ serverFails++; if (serverFails>=2){ fatal=true; stoppedEarly=true; } } else serverFails=0;
-        if (code==='unauthorized') forgetCode();
+        if (code==='unauthorized'){ forgetCode(); badCode=true; }
       }
     }finally{ clearInterval(timer); }
     if (!state.files.includes(f)) break;  // 처음부터 다시를 누른 경우
-    renderBooks(); renderResult();
+    renderLists(); renderResult();
     if (fatal) break;
   }
   state.busy=false; state.ctl=null;
@@ -281,11 +317,11 @@ async function convertAll(){
   const failed = state.files.some(f=>f.status==='error');
   const left = state.files.filter(f=>!f.demo && f.status==='idle').length;
   if (!state.files.length) setStatus('');
+  else if (badCode){ showView('input'); setStatus('접속 코드가 맞지 않아 변환하지 못했습니다. 접속 코드를 다시 입력하고 「저장」을 누른 뒤 「변환 시작」을 눌러 주세요.'); }
   else if (stoppedEarly) setStatus('같은 오류가 연달아 나서 나머지 사진은 보내지 않고 멈췄습니다. 사진 옆의 오류 번호를 관리자에게 알려 주세요.');
-  else if (cancelled) setStatus('중지했습니다. 남은 사진 '+left+'장은 「변환 시작」을 다시 누르면 이어서 읽습니다.');
-  else if (state.files.length) setStatus(done ? ('변환이 끝났습니다. 오른쪽에서 결과를 확인하세요.'+(failed?' 오류가 난 사진은 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : '');
+  else if (cancelled) setStatus('중지했습니다. 남은 사진 '+left+'장은 「← 사진 다시 고르기」에서 「변환 시작」을 누르면 이어서 읽습니다.');
+  else if (state.files.length) setStatus(done ? ('변환이 끝났습니다. 아래 표를 확인하세요.'+(failed?' 오류가 난 사진은 「← 사진 다시 고르기」에서 「변환 시작」을 다시 누르면 다시 읽습니다.':'')) : '');
   renderAll();
-  if (doneNow && window.innerWidth<1024) $('#right').scrollIntoView({behavior:reduceMotion?'auto':'smooth', block:'start'});
 }
 
 // ---------- 결과 표 ----------
@@ -308,6 +344,11 @@ function visibleCols(rows){
 function renderResult(){
   const has = state.files.some(f=>f.rows.length>0);
   $('#rempty').hidden = has; $('#result').hidden = !has;
+  if (!has){
+    $('#rempty').firstElementChild.textContent = state.busy ? '장부를 읽는 중입니다' : '아직 결과가 없습니다';
+    $('#rempty').lastElementChild.textContent = state.busy ? '첫 사진의 결과가 나오면 여기에 표가 나옵니다. 화면을 닫지 말고 기다려 주세요.'
+      : '「← 사진 다시 고르기」를 눌러 사진을 확인한 뒤 「변환 시작」을 눌러 주세요.';
+  }
   $('#tools').hidden = !(has && state.files.some(f=>f.demo));
   renderTable();
 }
@@ -398,7 +439,7 @@ function refreshChecks(){
   const v=$('#verdict');
   if (!rows.length){
     v.className='verdict none';
-    $('#vtext').textContent='이 엑셀에 들어갈 사진이 아직 변환되지 않았습니다. 왼쪽에서 「변환 시작」을 눌러 주세요.';
+    $('#vtext').textContent='이 엑셀에 들어갈 사진이 아직 변환되지 않았습니다. 「← 사진 다시 고르기」에서 사진을 넣고 「변환 시작」을 눌러 주세요.';
   } else {
     v.className='verdict '+(res.flagged?'bad':'ok');
     $('#vtext').textContent = res.flagged
@@ -523,11 +564,9 @@ function saveGroups(list){
 function renderSaveInfo(){
   const gs=groups(), g=curGroup();
   const ready = gs.filter(x=>x.rows>0);
-  const fn = $('#fname'); fn.textContent='';
-  if (g){
-    fn.append('파일 이름: '); fn.append(el('b',null,safeFileName(g.name)+'.xlsx'));
-    fn.append(' (이름은 왼쪽 「엑셀 '+(g.i+1)+'」 칸에서 바꿀 수 있습니다)');
-  }
+  const inp = $('#fnameinput');
+  $('#fname').hidden = !g;
+  if (g && document.activeElement!==inp){ inp.value = g.book.name; inp.placeholder = '장부'+(g.i+1); }
   $('#save').textContent = gs.length>1 ? '이 엑셀만 저장' : '엑셀 파일로 저장';
   $('#save').classList.toggle('primary', gs.length<2);
   $('#saveall').hidden = gs.length<2;
@@ -550,7 +589,7 @@ async function loadDemo(url,label){
     clearAll();
     state.books[0].name='예시 장부';
     state.books[0].files=[{id:state.nextId++, name:label, status:'done', rows:data, err:'', demo:true}];
-    renderAll();
+    renderAll(); showView('result');
     setStatus('예시 데이터입니다. 칸을 고치거나 「오류 하나 넣어 보기」를 눌러 검산을 확인해 보세요.');
   }catch(e){ setStatus('예시를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.'); }
 }
@@ -563,22 +602,26 @@ function breakOne(){
 }
 
 // ---------- 공통 ----------
-function setStatus(t){ $('#status').textContent=t; }
+function setStatus(t){ $('#status').textContent=t; $('#istatus').textContent=t; }
 function updateButtons(){
   const pending = state.files.filter(f=>!f.demo && f.status!=='done').length;
   $('#go').disabled = state.busy || !pending;
   $('#go').textContent = state.busy ? '변환 중…' : (pending ? ('변환 시작 ('+pending+'장)') : '변환 시작');
   $('#stop').disabled = !state.busy;
   $('#reset').disabled = !state.files.length;
+  $('#toresult').hidden = state.busy || !state.files.some(f=>f.rows.length);
   const hasRows = groupItems(curGroup()).length>0;
   $('#save').disabled = !hasRows; $('#copy').disabled = !hasRows;
 }
 function renderAll(){
   if (state.cur>=state.books.length) state.cur=Math.max(0,state.books.length-1);
   if (state.active>=state.books.length) state.active=Math.max(0,state.books.length-1);
-  renderBooks(); renderResult(); updateButtons();
+  renderLists(); renderResult(); updateButtons();
 }
 
+$('#back').onclick=goBack;
+$('#fnameinput').addEventListener('input',e=>{ const g=curGroup(); if (!g) return; g.book.name=e.target.value; renderTabs(); renderBooks(); });
+$('#toresult').onclick=()=>showView('result');
 $('#bookminus').onclick=()=>setBookCount(state.books.length-1);
 $('#bookplus').onclick=()=>setBookCount(state.books.length+1);
 const left=$('#left');
@@ -610,6 +653,7 @@ $('#modal').addEventListener('click',e=>{ if (e.target===e.currentTarget) closeM
 (function init(){
   const saved = savedCode();
   if (saved){ $('#code').value = saved; showCodeField(false); } else { showCodeField(true,false); }
+  try{ history.replaceState({view:'input'}, '', location.pathname); }catch(e){}
   renderAll();
 })();
 })();

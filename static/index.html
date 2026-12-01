@@ -34,16 +34,38 @@ body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--font);-webkit-te
 .steps li.on b{background:var(--ink);color:#fff;border-color:var(--ink)}
 .steps li.done{color:var(--ink)}
 
-/* 두 칸 배치 */
-main{max-width:1800px;margin:0 auto;padding:20px 24px 40px;display:grid;grid-template-columns:1fr;gap:20px;align-items:start}
-.panel{border:1px solid var(--line);border-radius:12px;padding:18px;background:#fff;min-width:0}
+/* 두 화면: 입력(가운데 크게) → 결과(넓게) */
+main{max-width:1800px;margin:0 auto;padding:20px 24px 40px}
+.view.input{max-width:1080px;margin:0 auto}
+.hero{text-align:center;padding:28px 0 26px}
+.hero h1{font-size:2.3rem;line-height:1.25;margin:0;letter-spacing:-.03em}
+.hero p{color:var(--muted);font-size:1.12rem;margin:10px 0 0}
+.panel{border:1px solid var(--line);border-radius:16px;padding:24px;background:#fff;min-width:0}
+.panel.upload{padding:28px;box-shadow:0 10px 40px rgba(0,0,0,.06)}
 .panel h2{font-size:1.15rem;margin:0 0 12px}
-@media (min-width:1024px){
-  main{grid-template-columns:clamp(440px,32vw,560px) minmax(0,1fr)}
-  .left{position:sticky;top:12px;max-height:calc(100vh - 24px);display:flex;flex-direction:column}
-  .left .listwrap{flex:1 1 auto;min-height:120px;overflow:auto}
-}
+.topline{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:16px}
+.topline>*{min-width:0}
+@media (min-width:860px){ .topline{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} }
+.howto{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:h}
+.howto li{padding:18px;border-radius:14px;background:var(--soft)}
+.howto b{display:flex;align-items:center;gap:8px;font-size:1.05rem}
+.howto b::before{counter-increment:h;content:counter(h);width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:.85rem}
+.howto span{display:block;color:var(--muted);font-size:.93rem;margin-top:6px}
+@media (max-width:760px){ .howto{grid-template-columns:1fr} .hero h1{font-size:1.65rem} .hero{padding:14px 0 18px} .panel.upload{padding:18px} }
 
+/* 결과 화면 윗줄 */
+.rtop{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-bottom:14px}
+.rtop .rstatus{flex:1 1 320px;min-width:0}
+.rtop .rstatus .msg{margin:6px 0 0}
+.rtop .bar{margin-top:0}
+.plist{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.plist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:.92rem;max-width:100%}
+.plist li .pname{font-weight:600;overflow-wrap:anywhere}
+.plist li .pbook{color:var(--muted)}
+.plist li .msg{flex-basis:100%;margin:0;font-size:.88rem}
+.plist li.err{border-color:#f3c7c3;background:var(--bad-bg)}
+.waiting{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;color:var(--muted);min-height:300px;border:1px dashed var(--line-strong);border-radius:12px;padding:24px}
+.waiting strong{color:var(--ink);font-size:1.15rem}
 
 /* 접속 코드 */
 .codebar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:12px;padding:8px 12px;border-radius:8px;background:var(--soft);font-size:.95rem}
@@ -58,7 +80,7 @@ main{max-width:1800px;margin:0 auto;padding:20px 24px 40px;display:grid;grid-tem
 
 /* 엑셀 파일 수 */
 .left.over{outline:2px dashed var(--ink);outline-offset:-6px;background:#fafafa}
-.counter{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:10px;background:var(--soft)}
+.counter{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:10px;background:var(--soft);margin:0}
 .counter b{display:block;font-size:1.02rem}
 .counter small{color:var(--muted);font-size:.88rem;line-height:1.4;display:block}
 .stepper{flex:none;display:flex;align-items:center;gap:6px}
@@ -77,7 +99,8 @@ button:focus-visible,input:focus-visible,summary:focus-visible,label.addbtn:focu
 
 /* 엑셀 상자 */
 .listhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0 8px}
-.books{display:flex;flex-direction:column;gap:14px}
+.books{display:grid;grid-template-columns:1fr;gap:16px}
+@media (min-width:860px){ .books.multi{grid-template-columns:repeat(2,minmax(0,1fr))} }
 @media (max-width:1023px){ .pconly{display:none} }
 #filecount{white-space:nowrap}
 .book{border:1.5px solid var(--line-strong);border-radius:12px;padding:12px;background:#fff}
@@ -88,7 +111,12 @@ button:focus-visible,input:focus-visible,summary:focus-visible,label.addbtn:focu
 .bhead .bsize{color:var(--muted);font-weight:600;white-space:nowrap}
 .bhead .bremove{min-height:40px;padding:4px 12px;font-size:.9rem}
 .bdrop{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;cursor:pointer;
-  min-height:130px;border:2px dashed var(--line-strong);border-radius:10px;background:var(--soft);padding:16px}
+  min-height:220px;border:2px dashed var(--line-strong);border-radius:14px;background:var(--soft);padding:20px}
+.books.single .bdrop:not(.small){min-height:320px}
+.bdrop:not(.small) .plus{width:64px;height:64px;font-size:2rem;margin-bottom:8px}
+.bdrop:not(.small) strong{font-size:1.35rem}
+.bdrop:not(.small) small{font-size:1rem}
+@media (max-width:760px){ .bdrop{min-height:160px} .books.single .bdrop:not(.small){min-height:200px} }
 .bdrop:hover{border-color:var(--ink);background:#eeeeee}
 .book.over{border-color:var(--ink);background:#fafafa;box-shadow:0 0 0 2px var(--ink) inset}
 .bdrop.small{flex-direction:row;min-height:48px;padding:6px 12px;margin-top:8px;gap:8px;border-width:1.5px}
@@ -96,8 +124,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible,label.addbtn:focu
 .bdrop.small strong{font-size:.98rem}
 .bdrop:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .bdrop input{position:absolute;opacity:0;width:1px;height:1px}
-.bdrop .plus{width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:1.5rem;font-weight:700;margin-bottom:4px}
-.bdrop strong{font-size:1.08rem}
+.bdrop .plus{width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:1.5rem;font-weight:700}
 .bdrop small{color:var(--muted);font-size:.9rem}
 .files{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
 .files:empty{display:none}
@@ -118,9 +145,9 @@ button:focus-visible,input:focus-visible,summary:focus-visible,label.addbtn:focu
 
 /* 변환 버튼 */
 .actions{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
-.actions .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.actions .row button{white-space:nowrap;width:100%}
-.actions #go{grid-column:1 / -1}
+.actions .row{display:flex;gap:10px}
+.actions #go{flex:1 1 auto;min-height:62px;font-size:1.2rem;border-radius:12px}
+.actions #toresult{min-height:62px;white-space:nowrap}
 .bar{height:6px;border-radius:99px;background:#eeeeee;overflow:hidden;margin-top:12px}
 .bar i{display:block;height:100%;width:0;background:var(--ink);transition:width .4s}
 .msg{margin:8px 0 0;min-height:1.2em}
@@ -154,7 +181,7 @@ details.demo .row{margin-top:8px}
 .tile span{color:var(--muted);font-size:.9rem;font-weight:600}
 .tile.bad b{color:var(--bad)}
 .tile.good b{color:var(--ok)}
-.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:calc(100vh - 330px);min-height:240px;margin-top:10px}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:calc(100vh - 300px);min-height:240px;margin-top:10px}
 table{border-collapse:separate;border-spacing:0;width:100%;font-size:.93rem}
 th{position:sticky;top:0;background:#fff;color:var(--muted);text-align:center;padding:10px 6px;border-bottom:1px solid var(--ink);white-space:nowrap;z-index:1;font-weight:700;font-size:.9rem}
 td{padding:0;border-bottom:1px solid #efefef;vertical-align:top}
@@ -179,7 +206,8 @@ td.act button:hover{color:var(--ink);text-decoration:underline}
 .savebar{position:sticky;bottom:10px;z-index:5;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:14px;
   background:#fff;border:1px solid var(--line-strong);border-radius:12px;padding:12px 14px;box-shadow:0 6px 30px rgba(0,0,0,.10)}
 .savebar .fname{flex:1 1 200px;color:var(--muted);font-size:.92rem;min-width:0;overflow-wrap:anywhere}
-.savebar .fname b{color:var(--ink)}
+.savebar .fname{display:flex;align-items:center;gap:6px;font-weight:600}
+.savebar .fname input{font:inherit;font-weight:700;color:var(--ink);flex:1 1 160px;min-width:0;max-width:320px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:8px;min-height:44px}
 .savebar .msg{flex-basis:100%;margin:0}
 .savebar .again{flex-basis:100%}
 .savebar .again button{min-height:38px;padding:4px 12px;font-size:.92rem}
@@ -224,63 +252,87 @@ footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-siz
 </header>
 
 <main>
-  <!-- 왼쪽: 사진 올리기와 목록 -->
-  <section class="panel left" id="left" aria-labelledby="s1">
-    <h2 id="s1">장부 사진</h2>
-    <div class="codebar" id="codebar" hidden>
-      <span id="codestate">✓ 접속 코드가 저장되어 있습니다.</span>
-      <button class="link" id="codechange" type="button">코드 바꾸기</button>
-    </div>
-    <div class="codefield" id="codefield">
-      <label for="code">접속 코드</label>
-      <div class="coderow">
-        <input id="code" type="password" autocomplete="current-password" placeholder="전달받은 접속 코드">
-        <button id="codesave" type="button" class="primary">저장</button>
-      </div>
-      <small id="codemsg" role="status">입력하고 「저장」을 누르면 맞는지 확인한 뒤 이 컴퓨터에 기억합니다.</small>
+  <!-- 1단계: 입력 화면 -->
+  <section class="view input" id="inputView" aria-labelledby="s1">
+    <div class="hero">
+      <h1 id="s1">장부 사진을 엑셀로 바꿔 드립니다</h1>
+      <p>사진을 올리면 표를 읽고, 숫자가 맞는지 자동으로 검산합니다.</p>
     </div>
 
-    <div class="counter">
-      <div>
-        <b>만들 엑셀 파일 수</b>
-        <small>엑셀 파일마다 상자가 생깁니다. 상자마다 들어갈 장부 사진을 넣으세요.</small>
-      </div>
-      <div class="stepper" role="group" aria-label="엑셀 파일 수">
-        <button id="bookminus" type="button" aria-label="엑셀 파일 하나 줄이기">−</button>
-        <output id="bookcount" aria-live="polite">1</output>
-        <button id="bookplus" type="button" aria-label="엑셀 파일 하나 늘리기">＋</button>
-      </div>
-    </div>
-
-    <div class="listwrap">
-      <p class="listhead"><span class="hint pconly">Ctrl+V 로 붙여넣으면 선택된(굵은 테두리) 엑셀에 들어갑니다.</span><span class="hint" id="filecount"></span></p>
-      <div id="books" class="books"></div>
-    </div>
-
-    <div class="actions">
-      <div class="row">
-        <button id="go" class="primary" disabled>변환 시작</button>
-        <button id="stop" disabled>중지</button>
-        <button id="reset" disabled>처음부터 다시</button>
-      </div>
-      <div class="bar" id="progress" hidden><i id="barfill"></i></div>
-      <p id="status" class="msg" role="status"></p>
-      <details class="demo">
-        <summary>먼저 예시로 체험해 보기</summary>
-        <div class="row">
-          <button id="demo1">예시: 품목 상세형 장부</button>
-          <button id="demo2">예시: 거래 요약형 장부</button>
+    <div class="panel upload" id="left">
+      <div class="topline">
+        <div>
+          <div class="codebar" id="codebar" hidden>
+            <span id="codestate">✓ 접속 코드가 저장되어 있습니다.</span>
+            <button class="link" id="codechange" type="button">코드 바꾸기</button>
+          </div>
+          <div class="codefield" id="codefield">
+            <label for="code">접속 코드</label>
+            <div class="coderow">
+              <input id="code" type="password" autocomplete="current-password" placeholder="전달받은 접속 코드">
+              <button id="codesave" type="button" class="primary">저장</button>
+            </div>
+            <small id="codemsg" role="status">입력하고 「저장」을 누르면 맞는지 확인한 뒤 이 컴퓨터에 기억합니다.</small>
+          </div>
         </div>
-      </details>
+        <div class="counter">
+          <div>
+            <b>만들 엑셀 파일 수</b>
+            <small>엑셀 파일마다 사진 넣는 칸이 생깁니다.</small>
+          </div>
+          <div class="stepper" role="group" aria-label="엑셀 파일 수">
+            <button id="bookminus" type="button" aria-label="엑셀 파일 하나 줄이기">−</button>
+            <output id="bookcount" aria-live="polite">1</output>
+            <button id="bookplus" type="button" aria-label="엑셀 파일 하나 늘리기">＋</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="listwrap">
+        <div id="books" class="books single"></div>
+        <p class="listhead"><span class="hint pconly">Ctrl+V 로 붙여넣으면 선택된(굵은 테두리) 엑셀에 들어갑니다.</span><span class="hint" id="filecount"></span></p>
+      </div>
+
+      <div class="actions">
+        <div class="row">
+          <button id="go" class="primary" disabled>변환 시작</button>
+          <button id="toresult" type="button" hidden>결과 보기 →</button>
+        </div>
+        <p id="istatus" class="msg" role="status"></p>
+        <details class="demo">
+          <summary>먼저 예시로 체험해 보기</summary>
+          <div class="row">
+            <button id="demo1">예시: 품목 상세형 장부</button>
+            <button id="demo2">예시: 거래 요약형 장부</button>
+          </div>
+        </details>
+      </div>
     </div>
+
+    <ol class="howto">
+      <li><b>사진 올리기</b><span>장부 사진이나 화면 캡처를 넣습니다. 여러 장, 여러 엑셀로 나눠도 됩니다.</span></li>
+      <li><b>변환과 자동 검산</b><span>표를 읽고 수량×단가, 세액, 합계, 잔액이 맞는지 확인합니다.</span></li>
+      <li><b>확인하고 엑셀로 저장</b><span>빨간 줄만 원본과 비교해 고친 뒤 엑셀 파일로 받습니다.</span></li>
+    </ol>
   </section>
 
-  <!-- 오른쪽: 결과 -->
-  <section class="panel right" id="right" aria-labelledby="s2">
-    <h2 id="s2">변환 결과</h2>
-    <div class="rempty" id="rempty">
-      <strong>아직 결과가 없습니다</strong>
-      <span>왼쪽에 장부 사진을 올리고 「변환 시작」을 누르면 여기에 표가 나옵니다.</span>
+  <!-- 2단계: 결과 화면 -->
+  <section class="view result" id="resultView" aria-labelledby="s2" hidden>
+    <h2 id="s2" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden">변환 결과</h2>
+    <div class="rtop">
+      <button id="back" type="button">← 사진 다시 고르기</button>
+      <div class="rstatus">
+        <div class="bar" id="progress" hidden><i id="barfill"></i></div>
+        <p id="status" class="msg" role="status"></p>
+      </div>
+      <button id="stop" disabled>중지</button>
+      <button id="reset" disabled>처음부터 다시</button>
+    </div>
+    <ul class="plist" id="plist" aria-label="사진별 진행 상황"></ul>
+
+    <div class="waiting" id="rempty">
+      <strong>장부를 읽는 중입니다</strong>
+      <span>첫 사진의 결과가 나오면 여기에 표가 나옵니다. 화면을 닫지 말고 기다려 주세요.</span>
     </div>
     <div id="result" hidden>
       <div class="tabs" id="tabs" role="tablist" aria-label="엑셀 파일"></div>
@@ -297,7 +349,7 @@ footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-siz
       <div class="tablewrap" id="tablewrap"><table id="tbl"></table></div>
 
       <div class="savebar" id="savebar">
-        <span class="fname" id="fname"></span>
+        <label class="fname" id="fname">파일 이름 <input id="fnameinput" type="text" aria-label="엑셀 파일 이름"> <span>.xlsx</span></label>
         <button id="save" class="primary" disabled>엑셀 파일로 저장</button>
         <button id="saveall" class="primary" hidden>엑셀 모두 저장</button>
         <button id="copy" disabled>표 복사</button>

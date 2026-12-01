@@ -59,8 +59,9 @@ try:
         b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH", "/usr/bin/google-chrome"), args=["--no-sandbox"])
         pg = new_page(b)
         pg.goto(URL)
-        assert pg.locator("#stop").is_visible() and pg.locator("#stop").is_disabled()  # 중지 버튼은 늘 보인다
-        assert pg.locator("#rempty").is_visible()
+        assert pg.locator("#inputView").is_visible() and pg.locator("#resultView").is_hidden()  # 처음엔 입력 화면만
+        assert pg.locator("#stop").is_disabled()  # 중지는 결과 화면에서, 변환 중에만 누를 수 있다
+        assert pg.locator(".bdrop").is_visible() and pg.locator(".bdrop").bounding_box()["height"] >= 300  # 큰 사진 넣는 칸
         # 0) 접속 코드 저장 버튼: 틀리면 안내, 맞으면 접힘
         pg.fill("#code", "wrong"); pg.click("#codesave")
         pg.wait_for_selector("#codemsg.err", timeout=5000)
@@ -74,10 +75,12 @@ try:
         # 1) 틀린 코드
         pg.fill("#code", "wrong"); add_photos(pg, PNGS[0]); pg.click("#go")
         pg.wait_for_selector(".files .chip.err", timeout=10000)
-        assert not pg.locator("#result").is_visible()
+        assert pg.locator("#inputView").is_visible() and not pg.locator("#result").is_visible()  # 코드가 틀리면 입력 화면으로 돌아온다
+        assert "접속 코드가 맞지 않아" in pg.inner_text("#istatus")
         print("틀린 코드 안내:", pg.inner_text(".files .item").replace("\n", " "))
         # 2) 맞는 코드
         pg.fill("#code", "e2e-code"); pg.click("#go")
+        assert pg.locator("#resultView").is_visible() and pg.locator("#inputView").is_hidden()  # 결과 화면으로 넘어감
         pg.wait_for_selector("#tbl tbody tr.data", timeout=15000)
         print("타일:", pg.inner_text("#tiles").replace("\n", " | "))
         assert pg.locator("#tbl tbody tr.data").count() == len(DEMO)
@@ -98,19 +101,21 @@ try:
         assert pg.locator("#modal").is_visible()
         pg.keyboard.press("Escape"); assert pg.locator("#modal").is_hidden()
         # 5) 엑셀 이름 바꾸고 저장
-        pg.fill(".bhead input", "e2e 장부")
+        pg.fill("#fnameinput", "e2e 장부")  # 결과 화면 저장 막대에서 바로 이름 바꾸기
         with pg.expect_download() as dl:
             pg.click("#save")
         assert dl.value.suggested_filename == "e2e 장부.xlsx", dl.value.suggested_filename
         dl.value.save_as(out)
-        # 6) + 로 추가, − 로 빼기
+        # 6) + 로 추가, − 로 빼기 (입력 화면으로 돌아가서)
+        pg.go_back(); assert pg.locator("#inputView").is_visible()  # 브라우저 뒤로 가기
         add_photos(pg, PNGS[1])
         assert pg.locator(".files .item").count() == 2
         pg.locator(".files .item").nth(1).locator("button.minus").click()
         assert pg.locator(".files .item").count() == 1
-        # 7) 처음부터 다시 → 모두 지워짐
-        pg.click("#reset")
-        assert pg.locator(".files .item").count() == 0 and pg.locator("#rempty").is_visible() and pg.locator("#result").is_hidden()
+        # 7) 처음부터 다시 → 모두 지워지고 입력 화면
+        pg.click("#toresult"); pg.click("#reset")
+        assert pg.locator(".files .item").count() == 0 and pg.locator("#inputView").is_visible() and pg.locator("#result").is_hidden()
+        assert pg.locator("#toresult").is_hidden()
         # 8) 엑셀 파일 수를 2로 → 상자 2개, 첫 상자 3장 + 둘째 상자 1장
         assert pg.locator(".book").count() == 1 and pg.inner_text("#bookcount") == "1"
         pg.click("#bookplus")
@@ -156,7 +161,7 @@ try:
         pg.click("#reset")
         FAKE["delay"] = 2.0
         add_photos(pg, PNGS[:2]); pg.click("#go")
-        pg.wait_for_selector(".files .chip.work", timeout=5000)
+        pg.wait_for_selector("#plist .chip.work", timeout=5000)
         assert pg.locator("#stop").is_enabled()
         pg.click("#stop")
         pg.wait_for_selector("#status:has-text('중지했습니다')", timeout=5000)
@@ -174,7 +179,7 @@ try:
         pg2.fill("#code", "e2e-code"); add_photos(pg2, PNGS[:3]); pg2.click("#go")
         pg2.wait_for_selector("#status:has-text('멈췄')", timeout=15000)
         assert len(calls) == 2, calls
-        assert "ABC123" in pg2.inner_text("#books")
+        assert "ABC123" in pg2.inner_text("#plist")
         print("연속 오류 멈춤 확인:", pg2.inner_text("#status"))
         b.close()
 finally:
