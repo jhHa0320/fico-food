@@ -119,3 +119,32 @@ def test_normalize_meta_handles_garbage():
 def test_normalize_rows_keeps_extra():
     rows = extract.normalize_rows([{"desc": "a", "extra": {" 비고 ": "메모", "": 1, "창고": 3}}, {"desc": "b", "extra": {}}])
     assert rows[0]["extra"] == {"비고": "메모", "창고": 3} and "extra" not in rows[1]
+
+
+def test_text_inf_nan_are_not_numbers():
+    rows = extract.normalize_rows([{"amount": "Infinity", "tax": "nan", "txn": "-inf", "paid": "1,000"}])
+    assert rows[0]["amount"] is None and rows[0]["tax"] is None and rows[0]["txn"] is None and rows[0]["paid"] == 1000
+
+
+def test_meta_drops_blank_columns_with_their_footer_cells():
+    m = extract.normalize_meta({
+        "columns": [{"label": "일자", "key": "date"}, {"label": "", "key": None}, {"label": "합계", "key": "txn"}],
+        "footer_rows": [["합 계", "버릴 칸", 1000]],
+    })
+    assert [c["label"] for c in m["columns"]] == ["일자", "합계"]
+    assert m["footer_rows"] == [["합 계", 1000]]  # 합계 금액이 '합계' 열 아래에 그대로 남는다
+
+
+def test_client_limits_retries_and_timeout(monkeypatch):
+    """재시도마다 비용이 날 수 있으므로 재시도 1번, 시간 제한을 둔다 (가짜 Anthropic 클래스로 인자만 확인)."""
+    import anthropic
+    seen = {}
+
+    class FakeAnthropic:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+    monkeypatch.setattr(anthropic, "Anthropic", FakeAnthropic)
+    monkeypatch.setattr(extract, "_client", None)
+    extract._real_get_client()
+    assert seen == {"max_retries": 1, "timeout": 600.0}

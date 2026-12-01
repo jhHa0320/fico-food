@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -16,7 +17,6 @@ MAX_LONG_EDGE = 2576          # 이보다 크면 줄여서 보낸다 (큰 이미
 MAX_BASE64_BYTES = 4_500_000  # API 이미지 5MB 제한 여유
 MAX_PIXELS = 40_000_000       # 이보다 해상도가 크면 거부 (작은 파일로 메모리를 터뜨리는 이미지 방지)
 DEFAULT_MODEL = "claude-sonnet-5-5"
-DEFAULT_DAILY_LIMIT = 20
 # 100만 토큰당 달러 (입력, 출력). 로그에 비용을 찍는 용도. PRICE_IN, PRICE_OUT 환경변수로 바꿀 수 있다.
 # 최신 가격: https://docs.claude.com/en/docs/about-claude/pricing
 PRICES = {"claude-sonnet-5-5": (2.0, 10.0)}
@@ -129,7 +129,7 @@ def prepare_image(data: bytes) -> tuple[str, str]:
         img = Image.open(io.BytesIO(data))  # 여기서는 머리 정보만 읽는다
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise ExtractError(400, "이미지를 읽을 수 없습니다. PNG 또는 JPG 파일인지 확인해 주세요.")
-    if img.format not in ("PNG", "JPEG", "WEBP"):
+    if img.format not in ("PNG", "JPEG", "MPO", "WEBP"):  # MPO: 휴대폰 JPEG(여러 장 묶음), 첫 장만 쓴다
         raise ExtractError(400, "PNG, JPG, WebP 이미지만 올릴 수 있습니다.")
     if img.width * img.height > MAX_PIXELS:
         raise ExtractError(413, "사진 해상도가 너무 큽니다. 크기를 줄여서 올려 주세요.")
@@ -160,9 +160,10 @@ def _num(v):
     if isinstance(v, (int, float)):
         return v if v == v and abs(v) != float("inf") else None
     try:
-        return float(str(v).replace(",", "").replace("원", "").strip())
+        n = float(str(v).replace(",", "").replace("원", "").strip())
     except ValueError:
         return None
+    return n if math.isfinite(n) else None  # "inf", "nan" 같은 글자는 숫자로 보지 않는다
 
 
 def normalize_rows(raw) -> list[dict]:
@@ -217,23 +218,29 @@ def normalize_meta(raw) -> dict:
     title = title if isinstance(title, str) else None
     lines = [x for x in (_clean_text(v, META_LIMITS["text"]) for v in (raw.get("header_lines") or [])
                          if isinstance(raw.get("header_lines"), list)) if isinstance(x, str)][:META_LIMITS["lines"]]
-    cols, seen = [], set()
-    for c in (raw.get("columns") if isinstance(raw.get("columns"), list) else [])[:META_LIMITS["columns"]]:
+    # 열과 합계 줄 칸은 같은 자리끼리 맞아야 한다. 버리는 열(형식이 이상하거나 이름·키가 모두 없는 열)은 합계 줄에서도 같은 자리를 버린다.
+    raw_cols = raw.get("columns") if isinstance(raw.get("columns"), list) else []
+    cols, keep, seen = [], [], set()
+    for idx, c in enumerate(raw_cols[:META_LIMITS["columns"]]):
         if not isinstance(c, dict):
             continue
         label = _clean_text(c.get("label"), META_LIMITS["label"])
         label = str(label) if label is not None else ""
         key = c.get("key") if c.get("key") in ROW_KEYS and c.get("key") not in seen else None
+        if not label and not key:
+            continue
         if key:
             seen.add(key)
         cols.append({"label": label, "key": key})
+        keep.append(idx)
     footer = []
     for r in (raw.get("footer_rows") if isinstance(raw.get("footer_rows"), list) else [])[:META_LIMITS["footer"]]:
         if not isinstance(r, list):
             continue
-        cells = [_clean_cell(v) for v in r]
-        if cols:  # 열 개수에 맞춘다
-            cells = (cells + [None] * len(cols))[:len(cols)]
+        if cols:
+            cells = [_clean_cell(r[i]) if i < len(r) else None for i in keep]
+        else:
+            cells = [_clean_cell(v) for v in r]
         if any(v is not None for v in cells):
             footer.append(cells)
     return {"title": title, "header_lines": lines, "columns": cols, "footer_rows": footer}
@@ -259,7 +266,9 @@ def _get_client():
     global _client
     if _client is None:
         import anthropic
-        _client = anthropic.Anthropic()  # ANTHROPIC_API_KEY 환경변수를 읽는다
+        # ANTHROPIC_API_KEY 환경변수를 읽는다. 재시도는 1번만(재시도마다 비용이 날 수 있음).
+        # 시간 제한은 넉넉히 10분 (글자가 많은 쪽은 출력이 길어 3분을 넘길 수 있다).
+        _client = anthropic.Anthropic(max_retries=1, timeout=600.0)
     return _client
 
 
@@ -284,7 +293,7 @@ def call_model(media_type: str, image_b64: str) -> dict:
         ref = new_ref()
         log.warning("anthropic_error ref=%s kind=connection model=%s detail=%s", ref, safe_log(model, 60),
                     safe_log(type(e).__name__, 60))
-        raise ExtractError(502, MSG_BUSY.format(ref=ref), ref=ref)
+        raise ExtractError(502, MSG_BUSY.format(ref=ref), ref=ref, billed=True)  # 시간 초과는 이미 요금이 났을 수 있다
     if resp.stop_reason == "max_tokens":
         ref = new_ref()
         log.warning("model_truncated ref=%s model=%s request_id=%s", ref, safe_log(model, 60),
@@ -361,10 +370,23 @@ def _api_error(e, model: str) -> ExtractError:
     return ExtractError(502, MSG_CONFIG.format(ref=ref), ref=ref)
 
 
+def count_input_tokens(media_type: str, image_b64: str) -> int:
+    """변환 요청과 똑같은 입력의 토큰 수를 센다 (count_tokens, 무료). scripts/cost_check.py 용."""
+    resp = _get_client().messages.count_tokens(
+        model=os.environ.get("MODEL", DEFAULT_MODEL), tools=[TOOL], tool_choice=TOOL_CHOICE,
+        messages=[{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
+            {"type": "text", "text": PROMPT},
+        ]}],
+    )
+    return resp.input_tokens
+
+
 def extract_rows(data: bytes) -> dict:
     media, b64 = prepare_image(data)
     result = call_model(media, b64)
     rows = normalize_rows(result["rows"])
     if not rows:
-        raise ExtractError(422, "이미지에서 표의 행을 찾지 못했습니다. 장부 표가 보이는 이미지인지 확인해 주세요.")
+        # 모델은 이미 호출됐으므로 비용이 난 실패로 센다 (하루 한도 우회 방지)
+        raise ExtractError(422, "이미지에서 표의 행을 찾지 못했습니다. 장부 표가 보이는 이미지인지 확인해 주세요.", billed=True)
     return {"rows": rows, "meta": normalize_meta(result.get("meta")), "usage": result.get("usage", {}), "model": result.get("model")}

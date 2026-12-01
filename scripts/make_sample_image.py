@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""가상 장부 데이터(static/demo_*.json)로 실제 장부 캡처와 비슷한 크기의 PNG 를 만든다.
+"""가상 장부 데이터(tests/fixtures/demo_*.json)로 실제 장부 캡처와 비슷한 크기의 PNG 를 만든다.
 실제 장부 대신 비용 측정·화면 테스트에 쓴다. 결과 PNG 는 .gitignore 로 커밋되지 않는다.
 
 사용법: python scripts/make_sample_image.py [detail|summary] [출력경로]
@@ -57,7 +57,7 @@ def fmt(k, v):
 
 def render(kind="detail") -> Image.Image:
     lay = LAYOUTS[kind]
-    rows = json.loads((ROOT / "static" / lay["src"]).read_text(encoding="utf-8"))
+    rows = json.loads((ROOT / "tests" / "fixtures" / lay["src"]).read_text(encoding="utf-8"))
     w, h = lay["size"]
     img = Image.new("RGB", (w, h), "white")
     d = ImageDraw.Draw(img)

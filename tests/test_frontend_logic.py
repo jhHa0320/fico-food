@@ -9,6 +9,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
+FIXTURES = ROOT / "tests" / "fixtures"
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node 가 없습니다")
 
 
@@ -21,14 +22,14 @@ VERIFY = f"const {{verifyRows}} = require('{STATIC / 'verify.js'}'); const fs=re
 
 @pytest.mark.parametrize("name", ["demo_detail.json", "demo_summary.json"])
 def test_demo_data_passes_all_checks(name):
-    out = run_node(VERIFY + f"const rows=JSON.parse(fs.readFileSync('{STATIC / name}','utf8'));"
+    out = run_node(VERIFY + f"const rows=JSON.parse(fs.readFileSync('{FIXTURES / name}','utf8'));"
                    "const r=verifyRows(rows); console.log(JSON.stringify({f:r.flagged,t:r.total}));")
     res = json.loads(out)
     assert res["f"] == 0 and res["t"] > 5
 
 
 def test_amount_change_is_flagged():
-    out = run_node(VERIFY + f"const rows=JSON.parse(fs.readFileSync('{STATIC / 'demo_detail.json'}','utf8'));"
+    out = run_node(VERIFY + f"const rows=JSON.parse(fs.readFileSync('{FIXTURES / 'demo_detail.json'}','utf8'));"
                    "rows[4].amount += 1000; const r=verifyRows(rows);"
                    "console.log(JSON.stringify(r.issues.map((x,i)=>x.length?i:-1).filter(i=>i>=0)));")
     flagged = json.loads(out)
@@ -36,23 +37,35 @@ def test_amount_change_is_flagged():
 
 
 def test_balance_change_is_flagged_once():
-    out = run_node(VERIFY + f"const rows=JSON.parse(fs.readFileSync('{STATIC / 'demo_summary.json'}','utf8'));"
+    out = run_node(VERIFY + f"const rows=JSON.parse(fs.readFileSync('{FIXTURES / 'demo_summary.json'}','utf8'));"
                    "rows[5].balance += 10; const r=verifyRows(rows);"
                    "console.log(JSON.stringify(r.issues.map((x,i)=>x.length?i:-1).filter(i=>i>=0)));")
     assert json.loads(out) == [5]
 
 
-def test_xlsx_roundtrip(tmp_path):
+def test_xlsx_default_columns_without_spec(tmp_path):
+    """열 지정이 없으면(예전 응답·예시 데이터) 기본 열 이름으로 1행부터 쓴다."""
     openpyxl = pytest.importorskip("openpyxl")
     out = tmp_path / "t.xlsx"
     run_node(f"const {{buildXlsx}} = require('{STATIC / 'xlsx.js'}'); const fs=require('fs');"
-             f"const rows=JSON.parse(fs.readFileSync('{STATIC / 'demo_detail.json'}','utf8'));"
-             f"fs.writeFileSync('{out}', buildXlsx(rows,{{title:'테스트 장부'}}));")
+             f"const rows=JSON.parse(fs.readFileSync('{FIXTURES / 'demo_detail.json'}','utf8'));"
+             f"fs.writeFileSync('{out}', buildXlsx(rows,{{}}));")
     ws = openpyxl.load_workbook(out).active
-    rows = json.loads((STATIC / "demo_detail.json").read_text(encoding="utf-8"))
-    assert ws["A1"].value == "테스트 장부" and ws["A4"].value == "날짜"
-    assert ws.cell(5, 4).value == rows[0]["desc"] and ws.cell(5, 7).value == rows[0]["amount"]
-    assert ws.max_row == 4 + len(rows)
+    rows = json.loads((FIXTURES / "demo_detail.json").read_text(encoding="utf-8"))
+    assert [c.value for c in ws[1]][:4] == ["날짜", "구분", "계정과목", "적요"] and ws.freeze_panes == "A2"
+    assert ws.cell(2, 4).value == rows[0]["desc"] and ws.cell(2, 7).value == rows[0]["amount"]
+    assert ws.max_row == 1 + len(rows)
+
+
+def test_xlsx_drops_empty_optional_columns(tmp_path):
+    ws = build(tmp_path, [{"date": "2026-01-05", "desc": "가", "txn": 1, "paid": None, "balance": 1}], {}).active
+    assert [c.value for c in ws[1]] == ["날짜", "구분", "계정과목", "적요", "거래금액", "결제액", "잔액"]
+
+
+def test_xlsx_keeps_precision(tmp_path):
+    ws = build(tmp_path, [{"date": "2026-01-05", "qty": 1.125, "price": 1234.56, "amount": 1389}], {}).active
+    hdr = [c.value for c in ws[1]]
+    assert ws.cell(2, hdr.index("수량") + 1).value == 1.125 and ws.cell(2, hdr.index("단가") + 1).value == 1234.56
 
 
 def build(tmp_path, rows, opts):
@@ -96,4 +109,5 @@ def test_xlsx_without_title_starts_with_header_lines(tmp_path):
 
 def test_xlsx_never_writes_note_column(tmp_path):
     ws = build(tmp_path, [{"date": "2026-01-05", "desc": "가", "txn": 1, "note": "틀림"}], {"title": "t"}).active
-    assert "검산" not in [c.value for c in ws[4]] and ws.freeze_panes == "A5"
+    assert ws["A1"].value == "t" and "검산" not in [c.value for c in ws[3]] and ws.freeze_panes == "A4"
+    assert all(c.value != "틀림" for row in ws.iter_rows() for c in row)

@@ -29,7 +29,7 @@ KRW_PER_USD = float(os.environ.get("KRW_PER_USD", 1400))
 
 
 price_for = extract.price_per_mtok
-DAILY = int(os.environ.get("DAILY_LIMIT", extract.DEFAULT_DAILY_LIMIT))
+DAILY = int(os.environ.get("DAILY_LIMIT", 20))  # app/main.py 의 DEFAULT_DAILY_LIMIT 와 같게
 
 
 def text_tokens_range(s: str) -> tuple[int, int]:
@@ -74,21 +74,16 @@ def estimate(path_or_img, rows_for_output=None, label=""):
 
 
 def exact(path, real=False):
-    import anthropic
-    client = anthropic.Anthropic()
+    """키가 있을 때: 입력 토큰은 count_tokens(무료)로, --real 이면 실제 변환 1회로 출력 토큰까지 잰다.
+    Anthropic 호출은 app/extract.py 의 함수만 쓴다."""
     media, b64, model = estimate(path, label=str(path))
-    content = [{"type": "image", "source": {"type": "base64", "media_type": media, "data": b64}},
-               {"type": "text", "text": extract.PROMPT}]
-    kw = dict(model=model, tools=[extract.TOOL], tool_choice=extract.TOOL_CHOICE,
-              messages=[{"role": "user", "content": content}])
-    n = client.messages.count_tokens(**kw).input_tokens
+    n = extract.count_input_tokens(media, b64)
     pin, pout = price_for(model)
     print(f"  입력 토큰 (API 실측): {n:,} → {won(n * pin / 1e6)}")
     if real:
-        extract._client = client
         r = extract.call_model(media, b64)
         u = r["usage"]
-        cost = u["input_tokens"] * pin / 1e6 + u["output_tokens"] * pout / 1e6
+        cost = extract.cost_usd(model, u["input_tokens"], u["output_tokens"])
         print(f"  실제 변환: {len(r['rows'])}줄, 입력 {u['input_tokens']:,} / 출력 {u['output_tokens']:,} 토큰 → {won(cost)}")
 
 
@@ -106,6 +101,6 @@ if __name__ == "__main__":
     else:
         from make_sample_image import LAYOUTS, render
         for kind, label in (("detail", "가상 장부: 품목 상세형"), ("summary", "가상 장부: 거래 요약형")):
-            rows = json.loads((ROOT / "static" / LAYOUTS[kind]["src"]).read_text(encoding="utf-8"))
+            rows = json.loads((ROOT / "tests" / "fixtures" / LAYOUTS[kind]["src"]).read_text(encoding="utf-8"))
             rows = (rows * 3)[:28 if kind == "detail" else 32]  # 그림에 그린 줄과 같게
             estimate(render(kind), rows_for_output=rows, label=label)

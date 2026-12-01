@@ -7,6 +7,8 @@ from PIL import Image
 
 from app import extract, main
 
+extract._real_get_client = extract._get_client  # no_real_api 가 바꾸기 전 원래 함수 (인자 확인 테스트용)
+
 
 @pytest.fixture(autouse=True)
 def no_real_api(monkeypatch):
@@ -15,6 +17,11 @@ def no_real_api(monkeypatch):
         raise AssertionError("테스트에서 실제 Anthropic 클라이언트를 만들려고 했습니다. call_model 또는 _get_client 를 가짜로 바꾸세요.")
     monkeypatch.setattr(extract, "_get_client", forbidden)
     monkeypatch.setattr(extract, "_client", None)
+
+
+@pytest.fixture(autouse=True)
+def fast_lock(monkeypatch):
+    monkeypatch.setattr(main, "LOCKED_DELAY", 0)  # 잠금 중 지연은 테스트에서 끈다
 
 
 @pytest.fixture(autouse=True)

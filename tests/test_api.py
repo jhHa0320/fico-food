@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-import pytest
 
 
 def post(client, png, code="secret-code", ctype="image/png", name="a.png", data=None):
@@ -22,7 +21,8 @@ def test_success_normalizes_numbers(client, png_bytes, fake_model):
     body = r.json()
     row = body["rows"][0]
     assert row["qty"] == 2.0 and row["price"] == 63000.0 and row["amount"] == 126000
-    assert row["paid"] is None and body["usage"]["output_tokens"] == 200
+    assert row["paid"] is None
+    assert set(body) == {"rows", "meta"}  # 모델 이름·토큰 수는 화면에 보내지 않는다
     assert r.headers["cache-control"] == "no-store"
     assert len(fake_model) == 1
     assert body["meta"] == {"title": None, "header_lines": [], "columns": [], "footer_rows": []}  # 모델이 안 주면 빈 값
@@ -48,9 +48,10 @@ def test_fails_closed_without_api_key(client, png_bytes, fake_model, monkeypatch
 def test_bruteforce_lockout(client, png_bytes, fake_model):
     for _ in range(8):
         assert post(client, png_bytes, code="bad").status_code == 401
-    assert post(client, png_bytes, code="bad").status_code == 429
-    assert post(client, png_bytes, code="secret-code").status_code == 429  # 맞는 코드도 잠시 막힘
+    assert post(client, png_bytes, code="bad").status_code == 429  # 틀린 코드는 잠시 막힘
     assert fake_model == []
+    # 같은 IP 로 보이는 사용자(프록시 뒤 등)가 막히지 않도록 맞는 코드는 통과
+    assert post(client, png_bytes, code="secret-code").status_code == 200
 
 
 def test_rate_limit_per_minute(client, png_bytes, fake_model, monkeypatch):
@@ -132,8 +133,9 @@ def test_check_code_ok_and_wrong(client, fake_model):
 def test_check_code_shares_lockout(client, png_bytes, fake_model):
     for _ in range(8):
         assert check(client, "bad").status_code == 401
-    assert check(client, "secret-code").status_code == 429
-    assert post(client, png_bytes).status_code == 429  # 변환도 같이 잠김
+    assert check(client, "bad").status_code == 429       # 잠금은 코드 확인과 변환이 함께 쓴다
+    assert post(client, png_bytes, code="bad").status_code == 429
+    assert check(client, "secret-code").status_code == 200  # 맞는 코드는 통과
 
 
 def test_check_code_fails_closed(client, monkeypatch):

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""가상의 샘플 장부(실제 거래 데이터 아님)를 만들어 static/demo_*.json 으로 저장한다.
+"""가상의 샘플 장부(실제 거래 데이터 아님)를 만들어 tests/fixtures/demo_*.json 으로 저장한다.
 모든 값은 검산이 통과하도록 계산해서 만든다. 사용법: python scripts/make_demo.py"""
 import json, pathlib
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / "static"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 KEYS = ["date", "gubun", "account", "desc", "qty", "price", "amount", "tax", "txn", "paid", "balance"]
 
 

@@ -5,339 +5,53 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>피코푸드 · 장부 엑셀 변환</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111'/%3E%3Ctext x='16' y='22' font-size='17' font-weight='700' text-anchor='middle' fill='white' font-family='sans-serif'%3E%ED%94%BC%3C/text%3E%3C/svg%3E">
-<style>
-:root{
-  /* 하얀 바탕, 검은 글씨. 색은 오류(빨강)와 통과(초록) 표시에만 쓴다.
-     왼쪽: 사진 올리기·목록·엑셀 나누기 / 오른쪽: 결과 확인·저장 */
-  --bg:#ffffff; --soft:#f6f6f6; --ink:#111111; --muted:#666666; --line:#e5e5e5; --line-strong:#cfcfcf;
-  --warn-bg:#fff7e6; --warn:#9a5b00; --bad-bg:#fff1f0; --bad-row:#ffeceb; --bad:#d92d20; --ok-bg:#effaf3; --ok:#137a3e;
-  --font:"Pretendard","Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;
-  color-scheme:light;
-}
-*{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--font);-webkit-text-size-adjust:100%}
-[hidden]{display:none !important}
-
-/* 머리글 */
-.top{border-bottom:1px solid var(--line)}
-.top-in{max-width:1800px;margin:0 auto;padding:16px 24px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
-.brand{font-size:1.45rem;font-weight:800;letter-spacing:-.02em;margin:0}
-.brand-sub{color:var(--muted);font-size:1rem;font-weight:500}
-.top-in .steps{margin-left:auto}
-
-/* 진행 단계 */
-.steps{list-style:none;margin:0;padding:0;display:flex;gap:18px}
-.steps li{display:flex;align-items:center;gap:8px;color:#9a9a9a;font-weight:700;font-size:.95rem}
-.steps li b{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;border:1.5px solid currentColor;font-size:.8rem}
-.steps li.on{color:var(--ink)}
-.steps li.on b{background:var(--ink);color:#fff;border-color:var(--ink)}
-.steps li.done{color:var(--ink)}
-
-/* 두 화면: 입력(가운데 크게) → 결과(넓게) */
-main{max-width:1800px;margin:0 auto;padding:20px 24px 40px}
-.view.input{max-width:1080px;margin:0 auto}
-.hero{text-align:center;padding:28px 0 26px}
-.hero h1{font-size:2.3rem;line-height:1.25;margin:0;letter-spacing:-.03em}
-.hero p{color:var(--muted);font-size:1.12rem;margin:10px 0 0}
-.panel{border:1px solid var(--line);border-radius:16px;padding:24px;background:#fff;min-width:0}
-.panel.upload{padding:28px;box-shadow:0 10px 40px rgba(0,0,0,.06)}
-.panel h2{font-size:1.15rem;margin:0 0 12px}
-.topline{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:16px}
-.topline>*{min-width:0}
-@media (min-width:860px){ .topline{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} }
-.howto{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:h}
-.howto li{padding:18px;border-radius:14px;background:var(--soft)}
-.howto b{display:flex;align-items:center;gap:8px;font-size:1.05rem}
-.howto b::before{counter-increment:h;content:counter(h);width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:.85rem}
-.howto span{display:block;color:var(--muted);font-size:.93rem;margin-top:6px}
-@media (max-width:760px){ .howto{grid-template-columns:1fr} .hero h1{font-size:1.65rem} .hero{padding:14px 0 18px} .panel.upload{padding:18px} }
-
-/* 결과 화면 윗줄 */
-.rtop{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-bottom:14px}
-.rtop .rstatus{flex:1 1 320px;min-width:0}
-.rtop .rstatus .msg{margin:6px 0 0}
-.rtop .bar{margin-top:0}
-.plist{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.plist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:.92rem;max-width:100%}
-.plist li .pname{font-weight:600;overflow-wrap:anywhere}
-.plist li .pbook{color:var(--muted)}
-.plist li .msg{flex-basis:100%;margin:0;font-size:.88rem}
-.plist li.err{border-color:#f3c7c3;background:var(--bad-bg)}
-.waiting{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;color:var(--muted);min-height:300px;border:1px dashed var(--line-strong);border-radius:12px;padding:24px}
-.waiting strong{color:var(--ink);font-size:1.15rem}
-
-/* 접속 코드 */
-.codebar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:12px;padding:8px 12px;border-radius:8px;background:var(--soft);font-size:.95rem}
-.codefield{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
-.codefield label{font-weight:700}
-.coderow{display:flex;gap:8px}
-.coderow input{flex:1 1 auto;min-width:0}
-.coderow button.primary{min-height:46px;padding:8px 18px;font-size:1rem;white-space:nowrap}
-.codefield small.err{color:var(--bad);font-weight:600}
-.codefield small{color:var(--muted);font-size:.88rem}
-.codefield input{font:inherit;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:#fff;color:var(--ink);min-height:46px}
-
-/* 엑셀 파일 수 */
-.left.over{outline:2px dashed var(--ink);outline-offset:-6px;background:#fafafa}
-.counter{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:10px;background:var(--soft);margin:0}
-.counter b{display:block;font-size:1.02rem}
-.counter small{color:var(--muted);font-size:.88rem;line-height:1.4;display:block}
-.stepper{flex:none;display:flex;align-items:center;gap:6px}
-.stepper button{min-width:48px;min-height:48px;padding:0;font-size:1.4rem;font-weight:800;border-radius:10px}
-.stepper output{min-width:2.2ch;text-align:center;font-size:1.5rem;font-weight:800;font-variant-numeric:tabular-nums}
-
-/* 버튼 */
-button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line-strong);background:#fff;color:var(--ink);padding:10px 16px;min-height:44px;font-weight:600}
-button:hover:not(:disabled){border-color:var(--ink)}
-button.primary{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:700;min-height:52px;padding:12px 22px;font-size:1.05rem}
-button.primary:hover:not(:disabled){background:#333}
-button.link{border:0;background:transparent;color:var(--ink);padding:4px 6px;min-height:32px;text-decoration:underline;font-weight:600}
-button:disabled{opacity:.35;cursor:not-allowed}
-button:focus-visible,input:focus-visible,summary:focus-visible,label.addbtn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
-
-/* 엑셀 상자 */
-.listhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0 8px}
-.books{display:grid;grid-template-columns:1fr;gap:16px}
-@media (min-width:860px){ .books.multi{grid-template-columns:repeat(2,minmax(0,1fr))} }
-@media (max-width:1023px){ .pconly{display:none} }
-#filecount{white-space:nowrap}
-.book{border:1.5px solid var(--line-strong);border-radius:12px;padding:12px;background:#fff}
-.book.active{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink) inset}
-.bhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
-.bhead b{white-space:nowrap;font-size:1.05rem}
-.bhead input{font:inherit;font-weight:600;flex:1 1 140px;min-width:0;padding:7px 10px;border:1px solid var(--line-strong);border-radius:8px;background:#fff;min-height:42px}
-.bhead .bsize{color:var(--muted);font-weight:600;white-space:nowrap}
-.bhead .bremove{min-height:40px;padding:4px 12px;font-size:.9rem}
-.bdrop{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;cursor:pointer;
-  min-height:220px;border:2px dashed var(--line-strong);border-radius:14px;background:var(--soft);padding:20px}
-.books.single .bdrop:not(.small){min-height:320px}
-.bdrop:not(.small) .plus{width:64px;height:64px;font-size:2rem;margin-bottom:8px}
-.bdrop:not(.small) strong{font-size:1.35rem}
-.bdrop:not(.small) small{font-size:1rem}
-@media (max-width:760px){ .bdrop{min-height:160px} .books.single .bdrop:not(.small){min-height:200px} }
-.bdrop:hover{border-color:var(--ink);background:#eeeeee}
-.book.over{border-color:var(--ink);background:#fafafa;box-shadow:0 0 0 2px var(--ink) inset}
-.bdrop.small{flex-direction:row;min-height:48px;padding:6px 12px;margin-top:8px;gap:8px;border-width:1.5px}
-.bdrop.small .plus{width:28px;height:28px;font-size:1.05rem;margin:0}
-.bdrop.small strong{font-size:.98rem}
-.bdrop:focus-within{outline:2px solid var(--ink);outline-offset:2px}
-.bdrop input{position:absolute;opacity:0;width:1px;height:1px}
-.bdrop .plus{width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:1.5rem;font-weight:700}
-.bdrop small{color:var(--muted);font-size:.9rem}
-.files{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
-.files:empty{display:none}
-.item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
-.item.nothumb{grid-template-columns:minmax(0,1fr) auto}
-.item .meta{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
-.thumb{flex:none;width:64px;height:64px;border-radius:6px;overflow:hidden;border:1px solid var(--line);padding:0;min-height:0;background:var(--soft);cursor:zoom-in}
-.thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.item .name{min-width:0;max-width:100%;overflow-wrap:anywhere;font-weight:600;font-size:.95rem;line-height:1.35}
-.item .ctl{display:flex;gap:4px}
-.item .ctl button{min-height:42px;min-width:42px;padding:0 8px;font-size:1.05rem}
-.item .ctl button.minus{font-weight:800;font-size:1.25rem}
-.item .msg{grid-column:1/-1;margin:0;font-size:.92rem}
-.chip{font-size:.85rem;padding:2px 9px;border-radius:99px;background:var(--soft);color:var(--muted);white-space:nowrap;font-weight:600}
-.chip.err{background:var(--bad-bg);color:var(--bad)}
-.chip.done{background:var(--ok-bg);color:var(--ok)}
-.chip.work{background:var(--warn-bg);color:var(--warn)}
-
-/* 변환 버튼 */
-.actions{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
-.actions .row{display:flex;gap:10px}
-.actions #go{flex:1 1 auto;min-height:62px;font-size:1.2rem;border-radius:12px}
-.actions #toresult{min-height:62px;white-space:nowrap}
-.bar{height:6px;border-radius:99px;background:#eeeeee;overflow:hidden;margin-top:12px}
-.bar i{display:block;height:100%;width:0;background:var(--ink);transition:width .4s}
-.msg{margin:8px 0 0;min-height:1.2em}
-.msg:empty{display:none}
-.msg.err{color:var(--bad)} .msg.ok{color:var(--ok);font-weight:600}
-.hint{color:var(--muted);font-size:.92rem;margin:0}
-details.demo{margin-top:12px;color:var(--muted);font-size:.92rem}
-details.demo summary{cursor:pointer;width:fit-content}
-details.demo .row{margin-top:8px}
-
-/* 결과 */
-.right{min-height:400px}
-.rempty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;color:var(--muted);min-height:360px;border:1px dashed var(--line-strong);border-radius:10px;padding:24px}
-.rempty strong{color:var(--ink);font-size:1.1rem}
-.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px;border-bottom:1px solid var(--line)}
-.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:8px 12px;margin-bottom:-1px;color:var(--muted)}
-.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--ink)}
-.tabs .badge{display:inline-block;margin-left:6px;padding:0 7px;border-radius:99px;background:var(--bad);color:#fff;font-size:.78rem;line-height:1.5}
-.tabs .badge.ok{background:var(--ok)}
-.verdict{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border-radius:10px;padding:12px 14px;font-weight:700}
-.verdict.ok{background:var(--ok-bg);color:var(--ok)}
-.verdict.bad{background:var(--bad-bg);color:var(--bad)}
-.verdict.none{background:var(--soft);color:var(--muted)}
-.verdict #vtext{flex:1 1 260px}
-.verdict label{font-weight:600;display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink)}
-.verdict input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
-.tiles{display:grid;grid-template-columns:repeat(3,1fr);margin:12px 0;border:1px solid var(--line);border-radius:10px}
-.tile{padding:10px 16px;display:flex;flex-direction:column;border-left:1px solid var(--line)}
-.tile:first-child{border-left:0}
-.tile b{font-size:1.45rem;line-height:1.2;font-variant-numeric:tabular-nums}
-.tile span{color:var(--muted);font-size:.9rem;font-weight:600}
-.tile.bad b{color:var(--bad)}
-.tile.good b{color:var(--ok)}
-.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:calc(100vh - 300px);min-height:240px;margin-top:10px}
-table{border-collapse:separate;border-spacing:0;width:100%;font-size:.93rem}
-th{position:sticky;top:0;background:#fff;color:var(--muted);text-align:center;padding:10px 6px;border-bottom:1px solid var(--ink);white-space:nowrap;z-index:1;font-weight:700;font-size:.9rem}
-td{padding:0;border-bottom:1px solid #efefef;vertical-align:top}
-td.no{padding:9px 8px;text-align:center;color:#9a9a9a;font-size:.85rem}
-tbody tr:hover td{background:#fafafa}
-tr.cur td{background:#f2f2f2 !important}
-tr.bad td{background:var(--bad-row) !important}
-tr.bad td:first-child{box-shadow:inset 4px 0 0 var(--bad)}
-tr.pagebreak td{border-top:2px solid var(--line-strong)}
-td input{width:100%;border:0;background:transparent;color:inherit;font:inherit;padding:9px 5px;min-width:0}
-td input:focus{background:#fff;outline:2px solid var(--ink);outline-offset:-2px}
-td input.num{text-align:right;font-variant-numeric:tabular-nums}
-td input.cell-bad{background:#fff;color:var(--bad);outline:2px solid var(--bad);outline-offset:-2px;font-weight:800}
-.noterow td{background:var(--bad-row);color:var(--bad);font-size:.88rem;font-weight:700;padding:0 10px 8px 46px;border-bottom:1px solid #f3c7c3}
-tr.bad td{border-bottom-color:transparent}
-tr.noterow td:first-child{box-shadow:inset 4px 0 0 var(--bad)}
-td.act{white-space:nowrap;text-align:center;padding:3px 4px}
-td.act button{min-height:32px;padding:0 8px;border:0;background:transparent;color:#8a8a8a;font-size:.88rem}
-td.act button:hover{color:var(--ink);text-decoration:underline}
-
-/* 저장 */
-.savebar{position:sticky;bottom:10px;z-index:5;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:14px;
-  background:#fff;border:1px solid var(--line-strong);border-radius:12px;padding:12px 14px;box-shadow:0 6px 30px rgba(0,0,0,.10)}
-.savebar .fname{flex:1 1 200px;color:var(--muted);font-size:.92rem;min-width:0;overflow-wrap:anywhere}
-.savebar .fname{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-weight:600}
-.savebar .fname small{flex-basis:100%;font-weight:500;font-size:.85rem}
-/* 사진에서 읽은 장부 머리(제목·거래처·기간)와 합계 줄 */
-.ledgerhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;margin-top:10px;padding:10px 14px;border-radius:10px;background:var(--soft);color:var(--muted);font-size:.92rem}
-.ledgerhead strong{color:var(--ink);font-size:1.02rem;flex-basis:100%}
-tr.footrow td{background:#f2f2f2;color:var(--ink);font-weight:700;padding:9px 5px;border-bottom:1px solid var(--line-strong);white-space:nowrap}
-tr.footrow td.num{text-align:right;font-variant-numeric:tabular-nums}
-#tbl.onlybad tr.footrow{display:none}
-.savebar .fname input{font:inherit;font-weight:700;color:var(--ink);flex:1 1 160px;min-width:0;max-width:320px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:8px;min-height:44px}
-.savebar .msg{flex-basis:100%;margin:0}
-.savebar .again{flex-basis:100%}
-.savebar .again button{min-height:38px;padding:4px 12px;font-size:.92rem}
-
-/* 원본 사진 크게 보기 */
-.modal{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:flex;flex-direction:column;padding:16px}
-.modal .mhead{display:flex;align-items:center;gap:10px;color:#fff;margin:0 auto 10px;width:100%;max-width:1400px}
-.modal .mhead span{flex:1;font-weight:700;overflow-wrap:anywhere}
-.modal .mhead button{background:#fff}
-.modal .mbody{flex:1;overflow:auto;background:#fff;border-radius:10px;margin:0 auto;width:100%;max-width:1400px}
-.modal img{display:block;margin:0 auto;max-width:none;cursor:zoom-out}
-.modal.fit img{max-width:100%;cursor:zoom-in}
-.modal .mnote{color:#ddd;font-size:.88rem;margin:8px auto 0;max-width:1400px;width:100%}
-/* 이름 정하기 창 */
-.dlgwrap{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
-.dlg{background:#fff;border-radius:16px;padding:26px;width:100%;max-width:560px;max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)}
-.dlg h2{font-size:1.4rem;margin:0 0 6px}
-.dlg .hint{margin-bottom:16px}
-.dlg .field{display:flex;flex-direction:column;gap:4px;margin-bottom:14px}
-.dlg .field span{font-weight:700}
-.dlg .field small{color:var(--muted);font-size:.88rem}
-.dlg .field input{font:inherit;font-size:1.15rem;font-weight:600;padding:12px 14px;border:1.5px solid var(--line-strong);border-radius:10px;min-height:54px}
-.dlg .field input:focus{border-color:var(--ink);outline:none;box-shadow:0 0 0 2px var(--ink)}
-.dlgbtns{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
-.dlgbtns .primary{min-height:54px}
-footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-size:.85rem}
-
-@media (max-width:1023px){ .top-in .steps{margin-left:0;width:100%} }
-@media (max-width:640px){
-  .top-in{padding:12px 14px} main{padding:14px 12px 28px;gap:14px}
-  .steps{gap:12px} .steps li{font-size:.88rem;gap:5px}
-  .panel{padding:14px}
-  .tile{padding:8px 10px} .tile b{font-size:1.25rem}
-  .savebar{bottom:6px} .savebar button{flex:1 1 140px}
-  .tablewrap{max-height:70vh}
-}
-@media (prefers-reduced-motion: no-preference){
-  .bar i.working{animation:pulse 1.4s ease-in-out infinite}
-  @keyframes pulse{50%{opacity:.5}}
-}
-</style>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <div class="top-in">
-    <p class="brand">피코푸드</p>
-    <span class="brand-sub">장부 엑셀 변환</span>
-    <ol class="steps" id="steps" aria-label="진행 단계">
-      <li data-s="1" class="on"><b>1</b>사진 올리기</li>
-      <li data-s="2"><b>2</b>확인하기</li>
-      <li data-s="3"><b>3</b>엑셀로 저장</li>
-    </ol>
-  </div>
-</header>
+<header class="top"><p><b>피코푸드</b>장부 엑셀 변환</p></header>
 
 <main>
-  <!-- 1단계: 입력 화면 -->
-  <section class="view input" id="inputView" aria-labelledby="s1">
+  <!-- 입력 화면 -->
+  <section class="view input" id="inputView" aria-labelledby="h1">
     <div class="hero">
-      <h1 id="s1">장부 사진을 엑셀로 바꿔 드립니다</h1>
-      <p>사진을 올리면 표를 읽고, 숫자가 맞는지 자동으로 검산합니다.</p>
+      <h1 id="h1">장부 사진을 엑셀로</h1>
+      <p>사진을 올리면 표를 그대로 읽어 엑셀 파일로 만들어 드립니다.</p>
     </div>
 
-    <div class="panel upload" id="left">
-      <div class="topline">
-        <div>
+    <div class="upload" id="left">
+      <div class="settings">
+        <div class="code">
           <div class="codebar" id="codebar" hidden>
-            <span id="codestate">✓ 접속 코드가 저장되어 있습니다.</span>
-            <button class="link" id="codechange" type="button">코드 바꾸기</button>
+            <span id="codestate">✓ 접속 코드 저장됨</span> · <button class="link" id="codechange" type="button">코드 바꾸기</button>
           </div>
-          <div class="codefield" id="codefield">
-            <label for="code">접속 코드</label>
+          <div id="codefield">
             <div class="coderow">
-              <input id="code" type="password" autocomplete="current-password" placeholder="전달받은 접속 코드">
+              <input id="code" type="password" autocomplete="current-password" placeholder="접속 코드" aria-label="접속 코드">
               <button id="codesave" type="button" class="primary">저장</button>
             </div>
-            <small id="codemsg" role="status">입력하고 「저장」을 누르면 맞는지 확인한 뒤 이 컴퓨터에 기억합니다.</small>
+            <small id="codemsg" role="status">처음 한 번만 입력하면 기억합니다.</small>
           </div>
         </div>
-        <div class="counter">
-          <div>
-            <b>만들 엑셀 파일 수</b>
-            <small>엑셀 파일마다 사진 넣는 칸이 생깁니다.</small>
-          </div>
-          <div class="stepper" role="group" aria-label="엑셀 파일 수">
-            <button id="bookminus" type="button" aria-label="엑셀 파일 하나 줄이기">−</button>
-            <output id="bookcount" aria-live="polite">1</output>
-            <button id="bookplus" type="button" aria-label="엑셀 파일 하나 늘리기">＋</button>
-          </div>
+        <div class="counter" role="group" aria-label="엑셀 파일 수">
+          <span>엑셀 파일 수</span>
+          <button id="bookminus" type="button" aria-label="엑셀 파일 하나 줄이기">−</button>
+          <output id="bookcount" aria-live="polite">1</output>
+          <button id="bookplus" type="button" aria-label="엑셀 파일 하나 늘리기">＋</button>
         </div>
       </div>
 
-      <div class="listwrap">
-        <div id="books" class="books single"></div>
-        <p class="listhead"><span class="hint pconly">Ctrl+V 로 붙여넣으면 선택된(굵은 테두리) 엑셀에 들어갑니다.</span><span class="hint" id="filecount"></span></p>
-      </div>
+      <div id="books" class="books single"></div>
 
       <div class="actions">
-        <div class="row">
-          <button id="go" class="primary" disabled>변환 시작</button>
-          <button id="toresult" type="button" hidden>결과 보기 →</button>
-        </div>
-        <p id="istatus" class="msg" role="status"></p>
-        <details class="demo">
-          <summary>먼저 예시로 체험해 보기</summary>
-          <div class="row">
-            <button id="demo1">예시: 품목 상세형 장부</button>
-            <button id="demo2">예시: 거래 요약형 장부</button>
-          </div>
-        </details>
+        <button id="go" class="primary" disabled>변환 시작</button>
+        <button id="toresult" type="button" hidden>결과 보기 →</button>
       </div>
+      <p id="istatus" class="msg" role="status"></p>
     </div>
-
-    <ol class="howto">
-      <li><b>사진 올리기</b><span>장부 사진이나 화면 캡처를 넣습니다. 여러 장, 여러 엑셀로 나눠도 됩니다.</span></li>
-      <li><b>변환과 자동 검산</b><span>표를 읽고 수량×단가, 세액, 합계, 잔액이 맞는지 확인합니다.</span></li>
-      <li><b>확인하고 엑셀로 저장</b><span>빨간 줄만 원본과 비교해 고친 뒤 엑셀 파일로 받습니다.</span></li>
-    </ol>
   </section>
 
-  <!-- 2단계: 결과 화면 -->
-  <section class="view result" id="resultView" aria-labelledby="s2" hidden>
-    <h2 id="s2" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden">변환 결과</h2>
+  <!-- 결과 화면 -->
+  <section class="view result" id="resultView" aria-label="변환 결과" hidden>
     <div class="rtop">
       <button id="back" type="button">← 사진 다시 고르기</button>
       <div class="rstatus">
@@ -349,46 +63,37 @@ footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-siz
     </div>
     <ul class="plist" id="plist" aria-label="사진별 진행 상황"></ul>
 
-    <div class="waiting" id="rempty">
-      <strong>장부를 읽는 중입니다</strong>
-      <span>첫 사진의 결과가 나오면 여기에 표가 나옵니다. 화면을 닫지 말고 기다려 주세요.</span>
-    </div>
+    <div class="waiting" id="rempty">장부를 읽는 중입니다. 잠시만 기다려 주세요.</div>
     <div id="result" hidden>
       <div class="tabs" id="tabs" role="tablist" aria-label="엑셀 파일"></div>
       <div class="verdict" id="verdict" role="status">
         <span id="vtext"></span>
-        <button id="nextbad" type="button">다음 빨간 줄로 이동</button>
+        <button id="nextbad" type="button">다음 빨간 줄</button>
         <label id="onlybadwrap"><input type="checkbox" id="onlybad"> 빨간 줄만 보기</label>
       </div>
-      <div class="tiles" id="tiles"></div>
-      <p class="hint">칸을 눌러 바로 고칠 수 있고, 고치면 검산이 바로 다시 됩니다. Enter 를 누르면 아래 칸으로 내려갑니다. 줄 끝의 「원본」을 누르면 그 줄이 있는 사진을 크게 볼 수 있습니다.</p>
-      <div class="row" style="margin-top:10px" id="tools" hidden>
-        <button id="breakit">오류 하나 넣어 보기</button>
-      </div>
-      <div class="ledgerhead" id="ledgerhead" hidden aria-label="사진에서 읽은 장부 머리"></div>
+      <div class="ledgerhead" id="ledgerhead" hidden></div>
       <div class="tablewrap" id="tablewrap"><table id="tbl"></table></div>
 
-      <div class="savebar" id="savebar">
-        <label class="fname" id="fname">저장할 파일 이름 <input id="fnameinput" type="text" aria-label="저장할 엑셀 파일 이름"> <span>.xlsx</span><small class="hint">파일 이름으로만 쓰이고 엑셀 안에는 들어가지 않습니다</small></label>
-        <button id="save" class="primary" disabled>엑셀 파일로 저장</button>
+      <div class="savebar">
+        <label id="fname">파일 이름 <input id="fnameinput" type="text" aria-label="저장할 엑셀 파일 이름"> .xlsx</label>
+        <button id="save" class="primary" disabled>엑셀 저장</button>
         <button id="saveall" class="primary" hidden>엑셀 모두 저장</button>
         <button id="copy" disabled>표 복사</button>
         <p id="savemsg" class="msg" role="status"></p>
-        <div class="row again" id="again" hidden></div>
+        <div class="again" id="again" hidden></div>
       </div>
     </div>
   </section>
 </main>
-<footer>피코푸드 · 올린 사진은 서버에 저장되지 않습니다.</footer>
+<footer>올린 사진은 서버에 저장되지 않습니다.</footer>
 
 <div class="dlgwrap" id="namedlg" hidden>
   <form class="dlg" id="nameform" role="dialog" aria-modal="true" aria-labelledby="dlgtitle">
-    <h2 id="dlgtitle">엑셀 이름을 정해 주세요</h2>
-    <p class="hint">엑셀 파일 이름과 엑셀 첫 줄 제목으로 쓰입니다. 비워 두면 「장부1」처럼 붙습니다.</p>
+    <h2 id="dlgtitle">엑셀 파일 이름</h2>
     <div id="dlgfields"></div>
     <div class="dlgbtns">
       <button type="button" id="dlgcancel">취소</button>
-      <button type="submit" id="dlgok" class="primary">이 이름으로 변환 시작</button>
+      <button type="submit" id="dlgok" class="primary">변환 시작</button>
     </div>
   </form>
 </div>
@@ -397,10 +102,9 @@ footer{max-width:1800px;margin:0 auto;padding:0 24px 28px;color:#9a9a9a;font-siz
   <div class="mhead">
     <span id="mname">원본 사진</span>
     <button id="mzoom" type="button">크게 보기</button>
-    <button id="mclose" type="button">닫기 (Esc)</button>
+    <button id="mclose" type="button">닫기</button>
   </div>
   <div class="mbody" id="mbody"><img id="mimg" alt="원본 장부 사진"></div>
-  <p class="mnote" id="mnote" hidden>고르신 줄의 대략적인 위치로 옮겨 보여 드립니다.</p>
 </div>
 
 <script src="xlsx.js"></script>

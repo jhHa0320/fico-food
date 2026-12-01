@@ -5,7 +5,8 @@ import json, os, pathlib, sys, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-os.environ.update(APP_PASSWORD="e2e-code", ANTHROPIC_API_KEY="fake", RATE_PER_MIN="50", GLOBAL_RATE_PER_MIN="50")
+CODE = "피코푸드-테스트-코드"   # 한글 접속 코드도 동작해야 한다 (헤더는 encodeURIComponent 로 보낸다)
+os.environ.update(APP_PASSWORD=CODE, ANTHROPIC_API_KEY="fake", RATE_PER_MIN="50", GLOBAL_RATE_PER_MIN="50")
 
 import uvicorn
 from PIL import Image
@@ -14,7 +15,12 @@ import openpyxl
 
 from app import extract, main
 
-DEMO = json.loads((ROOT / "static" / "demo_detail.json").read_text(encoding="utf-8"))
+DEMO = json.loads((ROOT / "tests" / "fixtures" / "demo_detail.json").read_text(encoding="utf-8"))
+# 모델이 읽은 값: 소수 셋째 자리 수량(표시 자릿수보다 정밀)과 = 로 시작하는 적요(표 복사 수식 방지 확인용)
+ROWS = json.loads(json.dumps(DEMO))
+ROWS[0]["qty"], ROWS[0]["price"] = 2.016, 62500       # 2.016 × 62,500 = 126,000 (검산 통과)
+ROWS[2]["desc"] = '=HYPERLINK("http://x","샘플")'
+
 FAKE = {"delay": 0.0}
 # 사진에서 읽은 장부 모양 (가상): 제목, 머리 줄, 인쇄된 열 이름, 아래쪽 합계 줄
 LABELS = ["일자", "구분", "계정", "적요", "수량", "단가", "공급가액", "부가세", "합계금액", "결제금액", "잔액"]
@@ -32,7 +38,7 @@ META = {
 def fake_model(media, b64):
     if FAKE["delay"]:
         time.sleep(FAKE["delay"])
-    return {"rows": DEMO, "meta": META, "usage": {"input_tokens": 1, "output_tokens": 1}, "model": "fake"}
+    return {"rows": ROWS, "meta": META, "usage": {"input_tokens": 1, "output_tokens": 1}, "model": "fake"}
 
 
 extract.call_model = fake_model
@@ -69,7 +75,8 @@ def start(pg, names=None):
 
 
 def new_page(b, **kw):
-    pg = b.new_page(viewport={"width": 1400, "height": 900}, accept_downloads=True, **kw)
+    pg = b.new_page(viewport={"width": 1400, "height": 900}, accept_downloads=True,
+                    permissions=["clipboard-read", "clipboard-write"], **kw)
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text and "502" not in m.text else None)
     pg.on("dialog", lambda d: d.accept())  # 「처음부터 다시」 확인 창
@@ -88,10 +95,11 @@ try:
         pg.fill("#code", "wrong"); pg.click("#codesave")
         pg.wait_for_selector("#codemsg.err", timeout=5000)
         assert "맞지 않습니다" in pg.inner_text("#codemsg") and pg.locator("#codefield").is_visible()
-        pg.fill("#code", "e2e-code"); pg.press("#code", "Enter")
+        assert pg.evaluate("localStorage.getItem('ledger_code')") is None   # 틀린 코드는 저장하지 않는다
+        pg.fill("#code", CODE); pg.press("#code", "Enter")
         pg.wait_for_selector("#codebar:not([hidden])", timeout=5000)
         assert not pg.locator("#codefield").is_visible()
-        assert pg.evaluate("localStorage.getItem('ledger_code')") == "e2e-code"
+        assert pg.evaluate("localStorage.getItem('ledger_code')") == CODE   # 한글 코드, 서버 확인 뒤에만 저장
         print("접속 코드 저장 확인:", pg.inner_text("#codestate"))
         pg.click("#codechange")
         # 1) 틀린 코드
@@ -103,21 +111,34 @@ try:
         start(pg, ["첫 장부"])
         pg.wait_for_selector(".files .chip.err", timeout=10000)
         assert pg.locator("#inputView").is_visible() and not pg.locator("#result").is_visible()  # 코드가 틀리면 입력 화면으로 돌아온다
-        assert "접속 코드가 맞지 않아" in pg.inner_text("#istatus")
+        assert "접속 코드가 맞지 않습니다" in pg.inner_text("#istatus")
         print("틀린 코드 안내:", pg.inner_text(".files .item").replace("\n", " "))
         # 2) 맞는 코드
         assert pg.locator(".bhead input").input_value() == "첫 장부"
-        pg.fill("#code", "e2e-code"); start(pg)
+        assert pg.evaluate("localStorage.getItem('ledger_code')") is None   # 틀린 코드를 지웠고, 입력만 한 코드는 저장 안 함
+        pg.fill("#code", CODE); start(pg)
+        assert pg.evaluate("localStorage.getItem('ledger_code')") is None   # 「저장」 없이 변환하면 기억하지 않는다
         assert pg.locator("#namedlg").is_hidden()  # 한 번 정한 엑셀은 다시 묻지 않는다
         assert pg.locator("#resultView").is_visible() and pg.locator("#inputView").is_hidden()  # 결과 화면으로 넘어감
         pg.wait_for_selector("#tbl tbody tr.data", timeout=15000)
-        print("타일:", pg.inner_text("#tiles").replace("\n", " | "))
+        print("검산:", pg.inner_text("#vtext"))
+        assert pg.locator("#plist").is_hidden()  # 모두 끝나면 사진별 진행 칩은 숨긴다
         assert pg.locator("#tbl tbody tr.data").count() == len(DEMO)
         assert pg.locator("#rempty").is_hidden()
         assert META["title"] in pg.inner_text("#ledgerhead") and "거래처: (가상)샘플상사" in pg.inner_text("#ledgerhead")
         heads = [t.strip() for t in pg.locator("#tbl thead th").all_inner_texts()]
         assert heads[1:12] == LABELS, heads   # 사진에 인쇄된 열 이름·순서
         assert pg.locator("#tbl tr.footrow").count() == 1 and "합 계" in pg.inner_text("#tbl tr.footrow")
+        # 2-1) 바꾸지 않은 칸에서 Enter → 값이 그대로 (반올림해서 몰래 바꾸지 않기)
+        q0 = pg.locator("#tbl tbody tr.data").nth(0).locator("input").nth(4)   # 수량 칸
+        assert q0.input_value() == "2.016", q0.input_value()
+        q0.focus(); q0.press("Enter"); q0.press("Tab")
+        assert q0.input_value() == "2.016" and pg.locator("#verdict.ok").is_visible()
+        # 2-2) 표 복사: = 로 시작하는 글자는 ' 를 붙여 수식이 되지 않게, 숫자(음수 포함)는 그대로
+        pg.click("#copy")
+        clip = pg.evaluate("navigator.clipboard.readText()")
+        assert "\t'=HYPERLINK(" in clip and "\t=HYPERLINK(" not in clip, clip[:300]
+        assert "\t-79500\t" in clip and "'-" not in clip, clip
         # 3) 수정 -> 검산 반응
         inp = pg.locator("#tbl tbody tr.data").nth(1).locator("input").nth(6)  # 금액 칸
         assert pg.locator("#verdict.ok").is_visible()
@@ -210,7 +231,7 @@ try:
         extract.call_model = failing
         pg2 = new_page(b)
         pg2.goto(URL)
-        pg2.fill("#code", "e2e-code"); add_photos(pg2, PNGS[:3]); start(pg2)
+        pg2.fill("#code", CODE); add_photos(pg2, PNGS[:3]); start(pg2)
         pg2.wait_for_selector("#status:has-text('멈췄')", timeout=15000)
         assert len(calls) == 2, calls
         assert "ABC123" in pg2.inner_text("#plist")
@@ -226,6 +247,8 @@ assert all(c.value != "e2e 장부" for row in ws.iter_rows() for c in row)
 assert ws["A2"].value == META["header_lines"][0] and ws["A3"].value == META["header_lines"][1] and ws["A4"].value is None
 assert vals(5) == LABELS, vals(5)
 assert ws["D6"].value == DEMO[0]["desc"] and ws["G6"].value == DEMO[0]["amount"]
+assert ws["E6"].value == 2.016 and ws["F6"].value == 62500   # Enter 를 눌러도 읽은 정밀도 그대로
+assert ws["D8"].value == ROWS[2]["desc"] and ws["D8"].data_type == "s"   # 엑셀 파일 안에서는 글자 (수식 아님)
 foot = 6 + len(DEMO)
 assert ws.cell(foot, 1).value == "합 계" and ws.cell(foot, 7).value == tot("amount"), vals(foot)   # "1,234" → 숫자
 assert ws.max_row == foot and ws.freeze_panes == "A6"

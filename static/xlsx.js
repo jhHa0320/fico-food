@@ -1,16 +1,19 @@
-/* Dependency-free .xlsx (OOXML) builder. Plain script: defines global buildXlsx(rows, opts) -> Uint8Array. */
+/* Dependency-free .xlsx (OOXML) builder. Plain script: defines global buildXlsx(rows, opts) -> Uint8Array.
+   opts: title (사진의 장부 제목, 선택), headerLines (제목 아래 글줄들), columnSpec ([{label, key}] 사진에 인쇄된 열 이름·순서),
+         sheetName. rows: 행 객체(키는 date…balance, extra) 또는 {_raw:[…]} (합계 줄 등을 칸 그대로).
+   배치: 제목 → 머리 글줄 → 빈 줄 → 열 이름 → 데이터. 수식(<f>)은 쓰지 않는다. */
 function buildXlsx(rows, opts) {
   'use strict';
   rows = rows || [];
   opts = opts || {};
 
-  var ALL_COLS = ['date', 'gubun', 'account', 'desc', 'qty', 'price', 'amount', 'tax', 'txn', 'paid', 'balance', 'note'];
-  var LABELS = { date: '날짜', gubun: '구분', account: '계정과목', desc: '적요', qty: '수량', price: '단가', amount: '금액', tax: '세액', txn: '거래금액', paid: '결제액', balance: '잔액', note: '검산' };
-  var WIDTHS = { date: 12, gubun: 7, account: 10, desc: 40, qty: 8, price: 12, amount: 13, tax: 11, txn: 13, paid: 13, balance: 13, note: 36 };
-  var TEXT_COLS = { gubun: 1, account: 1, desc: 1, note: 1 };
-  var OPTIONAL = { qty: 1, price: 1, amount: 1, tax: 1, note: 1 };
+  var ALL_COLS = ['date', 'gubun', 'account', 'desc', 'qty', 'price', 'amount', 'tax', 'txn', 'paid', 'balance'];
+  var LABELS = { date: '날짜', gubun: '구분', account: '계정과목', desc: '적요', qty: '수량', price: '단가', amount: '금액', tax: '세액', txn: '거래금액', paid: '결제액', balance: '잔액' };
+  var WIDTHS = { date: 12, gubun: 7, account: 10, desc: 40, qty: 8, price: 12, amount: 13, tax: 11, txn: 13, paid: 13, balance: 13 };
+  var TEXT_COLS = { gubun: 1, account: 1, desc: 1 };
+  var OPTIONAL = { qty: 1, price: 1, amount: 1, tax: 1 };  // 열 지정이 없을 때, 값이 하나도 없으면 뺀다
   // cellXfs indices (see styles.xml below)
-  var XF = { title: 1, header: 2, text: 3, date: 4, qty: 5, price: 6, num: 7, titleC: 8, textB: 9, numB: 10 };
+  var XF = { header: 2, text: 3, date: 4, qty: 5, price: 6, num: 7, titleC: 8, textB: 9, numB: 10 };
 
   // ---------- helpers ----------
   function isNil(v) { return v === null || v === undefined; }
@@ -73,34 +76,25 @@ function buildXlsx(rows, opts) {
   }
 
   // ---------- columns ----------
-  // columnSpec: [{label, key}] 사진에 인쇄된 열 이름과 순서. key 가 없으면 row.extra[label] 값을 쓴다.
-  // 없으면 예전 방식(opts.columns 또는 기본 열, 빈 선택 열은 뺌). 검산(note) 열은 넣지 않는다.
-  var spec = [];
+  // columnSpec: 사진에 인쇄된 열 이름과 순서. key 가 없으면 row.extra[label] 값을 쓴다.
+  // 없으면 기본 11열(값이 하나도 없는 수량·단가·금액·세액은 뺌).
+  var spec = [], i, r;
   if (opts.columnSpec && opts.columnSpec.length) {
-    for (var i = 0; i < opts.columnSpec.length; i++) {
+    for (i = 0; i < opts.columnSpec.length; i++) {
       var cs = opts.columnSpec[i] || {};
-      var ck = (cs.key && LABELS.hasOwnProperty(cs.key) && cs.key !== 'note') ? cs.key : null;
+      var ck = (cs.key && LABELS.hasOwnProperty(cs.key)) ? cs.key : null;
       var cl = hasValue(cs.label) ? String(cs.label) : (ck ? LABELS[ck] : '');
       spec.push({ key: ck, label: cl });
     }
   } else {
-    var wanted = (opts.columns && opts.columns.length) ? opts.columns : ALL_COLS;
-    for (i = 0; i < wanted.length; i++) {
-      var k = wanted[i];
-      if (!LABELS.hasOwnProperty(k) || k === 'note') continue;
-      var dup = false;
-      for (var d = 0; d < spec.length; d++) if (spec[d].key === k) dup = true;
-      if (dup) continue;
+    for (i = 0; i < ALL_COLS.length; i++) {
+      var k = ALL_COLS[i];
       if (OPTIONAL[k]) {
         var any = false;
-        for (var r = 0; r < rows.length; r++) { if (rows[r] && !rows[r]._raw && hasValue(rows[r][k])) { any = true; break; } }
+        for (r = 0; r < rows.length; r++) { if (rows[r] && !rows[r]._raw && hasValue(rows[r][k])) { any = true; break; } }
         if (!any) continue;
       }
       spec.push({ key: k, label: LABELS[k] });
-    }
-    if (!spec.length) {
-      var dflt = ['date', 'gubun', 'account', 'desc', 'txn', 'paid', 'balance'];
-      for (i = 0; i < dflt.length; i++) spec.push({ key: dflt[i], label: LABELS[dflt[i]] });
     }
   }
   var ncol = spec.length;
@@ -131,26 +125,18 @@ function buildXlsx(rows, opts) {
   }
 
   // ---------- 행 배치 ----------
-  // 예전 방식(머리 줄·열 지정 없음): 1행 제목, 2행 기간, 4행 열 이름, 5행부터 데이터
-  // 사진 방식: 제목(있으면) → 머리 줄들 → 빈 줄 → 열 이름 → 데이터(사진마다 그 뒤에 합계 줄)
+  // 제목(있으면) → 머리 글줄들 → 빈 줄 → 열 이름 → 데이터(사진마다 그 뒤에 합계 줄)
   var headerLines = (opts.headerLines || []).filter(function (x) { return hasValue(x); });
-  var legacy = !(opts.columnSpec && opts.columnSpec.length) && !opts.headerLines;
   var lines = [];   // [rowNumber, xml]
   var merges = [];
   var rn = 1;
-  if (legacy) {
-    if (hasValue(opts.title)) lines.push([1, strCell('A1', opts.title, XF.title)]);
-    if (hasValue(opts.period)) lines.push([2, strCell('A2', opts.period, 0)]);
-    rn = 4;
-  } else {
-    if (hasValue(opts.title)) {
-      lines.push([rn, strCell('A' + rn, opts.title, XF.titleC)]);
-      if (ncol > 1) merges.push('A' + rn + ':' + colLetter(ncol - 1) + rn);
-      rn++;
-    }
-    for (i = 0; i < headerLines.length; i++) { lines.push([rn, strCell('A' + rn, headerLines[i], 0)]); rn++; }
-    if (rn > 1) rn++;  // 표 위 빈 줄
+  if (hasValue(opts.title)) {
+    lines.push([rn, strCell('A' + rn, opts.title, XF.titleC)]);
+    if (ncol > 1) merges.push('A' + rn + ':' + colLetter(ncol - 1) + rn);
+    rn++;
   }
+  for (i = 0; i < headerLines.length; i++) { lines.push([rn, strCell('A' + rn, headerLines[i], 0)]); rn++; }
+  if (rn > 1) rn++;  // 표 위 빈 줄
   var headerRow = rn;
   var hdr = '';
   for (i = 0; i < ncol; i++) hdr += strCell(colLetter(i) + headerRow, spec[i].label, XF.header);

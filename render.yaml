@@ -10,7 +10,7 @@ services:
       - key: ANTHROPIC_API_KEY
         sync: false          # 배포 화면에서 직접 입력 (레포에 쓰지 않는다)
       - key: APP_PASSWORD
-        sync: false          # 아버님께 알려줄 접속 코드. 길고 추측하기 어렵게.
+        sync: false          # 사용자에게 알려 줄 접속 코드. 16자 이상, 추측하기 어렵게.
       - key: MODEL
         value: claude-sonnet-5-5
       - key: DAILY_LIMIT

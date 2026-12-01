@@ -10,3 +10,6 @@ __pycache__/
 *.webp
 *.xlsx
 private/
+# README 화면 캡처 (가상 데이터로 만든 것만)
+!docs/images/input.png
+!docs/images/result.png
